@@ -100,7 +100,7 @@ __supervise)
         # A forward asked for over a master belongs to the master: it outlives
         # this client and would hold the port against the next attempt. Cancel
         # it after every drop and on stop.
-        cancel() { ssh -o ControlPath="$sock" -O cancel -L "$lport:127.0.0.1:$lport" "$via" 2>/dev/null; }
+        cancel() { ssh -o ControlPath="$sock" -o ProxyJump=none -o ProxyCommand=/bin/false -o BatchMode=yes -O cancel -L "$lport:127.0.0.1:$lport" "$via" 2>/dev/null; }
         trap 'cancel; exit 0' TERM INT
         # When the master dies with the network, gateway's sshd may never see
         # the hangup, and the second-hop ssh it ran lives on holding $lport
