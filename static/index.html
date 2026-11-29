@@ -23,6 +23,52 @@
 
 <body class="bg-gray-50 text-gray-900 min-h-screen" x-data="fleet()" x-init="init()" x-cloak>
 
+<!-- A live session's action row, in scope of `w`: on its card and in the pinned timeline header. -->
+<template id="tpl-session-actions">
+    <button x-show="tmuxAvailable && w.platform !== 'codex' && w.platform !== 'hmz'" @click="sendCanned(w.key, '/humanize:ask-codex review', 'Review')" :disabled="!!promptSending[w.key]"
+            class="text-xs border border-blue-200 text-blue-600 px-2 py-1 rounded hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-wait"
+            title="Send /humanize:ask-codex review to this session">
+      Review</button>
+    <button @click="if(confirm('Close ' + (w.name||w.project_name) + '?')) closeWindow(w.key)"
+            class="text-xs border border-gray-300 text-gray-500 px-2 py-1 rounded hover:bg-gray-100 transition">
+      Close</button>
+    <button x-show="tmuxAvailable" @click="sendClear(w.key)" :disabled="!!promptSending[w.key]"
+            class="text-xs border border-amber-200 text-amber-600 px-2 py-1 rounded hover:bg-amber-50 transition disabled:opacity-50 disabled:cursor-wait"
+            title="Send /clear to this session">
+      Clear</button>
+    <button x-show="tmuxAvailable" @click="sendCanned(w.key, 'commit and push', 'Commit')" :disabled="!!promptSending[w.key]"
+            class="text-xs border border-blue-200 text-blue-600 px-2 py-1 rounded hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-wait"
+            title="Ask this session to commit and push">
+      Commit</button>
+    <button x-show="tmuxAvailable" @click="sendEscape(w.key)"
+            class="text-xs border border-orange-200 text-orange-600 px-2 py-1 rounded hover:bg-orange-50 transition"
+            title="Press Esc in this session to interrupt what it's doing">
+      Esc</button>
+    <!-- One control per platform. Claude: its /model dialog, committed with
+         "s" so the pick stays session-only. Codex: its two-step picker
+         (model, then reasoning effort — modelOptions offers both as
+         groups, a pick of one keeps the other), committed with "s" too
+         where it has that key; an older Codex also rewrites
+         ~/.codex/config.toml, and the toast says which happened. -->
+    <select x-show="tmuxAvailable && w.platform !== 'hmz'"
+            @change="switchModel(w, $event.target.value); $event.target.value = ''"
+            :disabled="!!promptSending[w.key]"
+            class="text-xs border border-purple-200 text-purple-600 px-2 py-1 rounded bg-white hover:bg-purple-50 transition disabled:opacity-50 disabled:cursor-wait"
+            :title="modelTitle(w)">
+      <!-- The idle label doubles as the readout: the select snaps back to
+           this option after every pick, so it always reads the model the
+           session is actually on — from the transcript once it has
+           answered, from its welcome banner until then (a cleared session
+           has no assistant row to read, and blank is the one thing the
+           readout must not say about a session that is plainly on a
+           model). -->
+      <option value="" x-text="(w.model_label || 'Model') + ' ▾'"></option>
+      <template x-for="o in modelOptions(w)" :key="o.value">
+        <option :value="o.value" x-text="o.label"></option>
+      </template>
+    </select>
+</template>
+
 <!-- ===== Top bar: pending permissions ===== -->
 <div class="sticky top-0 z-50 bg-red-600 text-white px-4 py-2 shadow-lg flex items-center gap-3 text-sm"
      x-show="waitingWindows.length > 0" x-transition
@@ -566,48 +612,7 @@
           </div>
         </div>
         <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
-          <button x-show="tmuxAvailable && w.platform !== 'codex' && w.platform !== 'hmz'" @click="sendCanned(w.key, '/humanize:ask-codex review', 'Review')" :disabled="!!promptSending[w.key]"
-                  class="text-xs border border-blue-200 text-blue-600 px-2 py-1 rounded hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-wait"
-                  title="Send /humanize:ask-codex review to this session">
-            Review</button>
-          <button @click="if(confirm('Close ' + (w.name||w.project_name) + '?')) closeWindow(w.key)"
-                  class="text-xs border border-gray-300 text-gray-500 px-2 py-1 rounded hover:bg-gray-100 transition">
-            Close</button>
-          <button x-show="tmuxAvailable" @click="sendClear(w.key)" :disabled="!!promptSending[w.key]"
-                  class="text-xs border border-amber-200 text-amber-600 px-2 py-1 rounded hover:bg-amber-50 transition disabled:opacity-50 disabled:cursor-wait"
-                  title="Send /clear to this session">
-            Clear</button>
-          <button x-show="tmuxAvailable" @click="sendCanned(w.key, 'commit and push', 'Commit')" :disabled="!!promptSending[w.key]"
-                  class="text-xs border border-blue-200 text-blue-600 px-2 py-1 rounded hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-wait"
-                  title="Ask this session to commit and push">
-            Commit</button>
-          <button x-show="tmuxAvailable" @click="sendEscape(w.key)"
-                  class="text-xs border border-orange-200 text-orange-600 px-2 py-1 rounded hover:bg-orange-50 transition"
-                  title="Press Esc in this session to interrupt what it's doing">
-            Esc</button>
-          <!-- One control per platform. Claude: its /model dialog, committed with
-               "s" so the pick stays session-only. Codex: its two-step picker
-               (model, then reasoning effort — modelOptions offers both as
-               groups, a pick of one keeps the other), committed with "s" too
-               where it has that key; an older Codex also rewrites
-               ~/.codex/config.toml, and the toast says which happened. -->
-          <select x-show="tmuxAvailable && w.platform !== 'hmz'"
-                  @change="switchModel(w, $event.target.value); $event.target.value = ''"
-                  :disabled="!!promptSending[w.key]"
-                  class="text-xs border border-purple-200 text-purple-600 px-2 py-1 rounded bg-white hover:bg-purple-50 transition disabled:opacity-50 disabled:cursor-wait"
-                  :title="modelTitle(w)">
-            <!-- The idle label doubles as the readout: the select snaps back to
-                 this option after every pick, so it always reads the model the
-                 session is actually on — from the transcript once it has
-                 answered, from its welcome banner until then (a cleared session
-                 has no assistant row to read, and blank is the one thing the
-                 readout must not say about a session that is plainly on a
-                 model). -->
-            <option value="" x-text="(w.model_label || 'Model') + ' ▾'"></option>
-            <template x-for="o in modelOptions(w)" :key="o.value">
-              <option :value="o.value" x-text="o.label"></option>
-            </template>
-          </select>
+          <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
           <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
           <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
                x-show="w.triage === 'waiting_perm' && tmuxAvailable">
@@ -658,7 +663,11 @@
               class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
               x-text="timelineData?.platform"></span>
       </h2>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap justify-end">
+        <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
+          <div class="flex items-center gap-2 flex-wrap"
+               x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
+        </template>
         <!-- Assistant font-size adjuster -->
         <div class="flex items-center border border-gray-200 rounded overflow-hidden" title="正文字体大小（user / assistant）">
           <button @click="setAssistantFont(-1)"
