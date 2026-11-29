@@ -25,7 +25,8 @@
 
 <!-- ===== Top bar: pending permissions ===== -->
 <div class="sticky top-0 z-50 bg-red-600 text-white px-4 py-2 shadow-lg flex items-center gap-3 text-sm"
-     x-show="waitingWindows.length > 0" x-transition>
+     x-show="waitingWindows.length > 0" x-transition
+     x-init="new ResizeObserver(() => pendingBarH = $el.offsetHeight).observe($el)">
   <span class="font-bold shrink-0">PENDING (<span x-text="waitingWindows.length"></span>)</span>
   <div class="flex gap-2 overflow-x-auto">
     <template x-for="w in waitingWindows" :key="w.key">
@@ -647,7 +648,9 @@
        x-show="(expandedKey !== null && timelineData) || (expandedHistoryId && timelineData)"
        @copy="copyAsPlainText($event)"
        class="mt-6 bg-white rounded-xl shadow border p-5" x-transition>
-    <div class="flex items-center justify-between mb-4">
+    <!-- Sticks below the PENDING bar so its buttons stay in reach while scrolling the timeline. -->
+    <div class="sticky z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex items-center justify-between"
+         :style="'top:' + pendingBarH + 'px'">
       <h2 class="font-semibold flex items-center gap-2">
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
         <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
@@ -1320,6 +1323,7 @@ function fleet() {
     // new aside on the same card starts collapsed again.
     btwExpanded: {},
     assistantFontPx: Number(localStorage.getItem('assistantFontPx')) || 14,
+    pendingBarH: 0,
 
     setAssistantFont(delta) {
       this.assistantFontPx = Math.min(28, Math.max(10, this.assistantFontPx + delta));
