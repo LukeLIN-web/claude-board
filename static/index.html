@@ -663,11 +663,11 @@
               class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
               x-text="timelineData?.platform"></span>
       </h2>
-      <div class="flex items-center gap-2 flex-wrap justify-end">
-        <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
-          <div class="flex items-center gap-2 flex-wrap"
-               x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
-        </template>
+      <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
+        <div class="flex items-center gap-2 flex-wrap mr-auto ml-3"
+             x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
+      </template>
+      <div class="flex items-center gap-2">
         <!-- Assistant font-size adjuster -->
         <div class="flex items-center border border-gray-200 rounded overflow-hidden" title="正文字体大小（user / assistant）">
           <button @click="setAssistantFont(-1)"
