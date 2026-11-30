@@ -779,7 +779,15 @@ def _tail_in(cap: str, text: str, marker: str) -> bool:
         return False
     if _BTW_OVERLAY_FOOTER in region or goal_panel_open(cap):
         return False
-    squeezed = "".join(region.split())
+    # The composer ends at its bottom rule. Below it sit the status line and the
+    # agent and task panels, whose text a short needle matches: a submitted "2"
+    # read as stranded in "← 2 agents", and a submitted "b" in "bypass".
+    body = []
+    for ln in region.splitlines():
+        if body and ln.strip() and set(ln.strip()) <= _CHROME_CHARS:
+            break
+        body.append(ln)
+    squeezed = "".join("".join(body).split())
     if _PASTED_PLACEHOLDER_RE.search(squeezed):
         return True
     return needle in squeezed
