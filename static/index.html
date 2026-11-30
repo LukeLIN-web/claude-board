@@ -1834,10 +1834,14 @@ function fleet() {
       }
       return (argv.find(a => /\.(py|sh)$/.test(a)) || argv[0] || '').split('/').pop();
     },
+    // Only what the sample says, so the title changes only with the sample: a
+    // ticking "started 5m 3s ago" rewrote it on every snapshot, and a browser
+    // drops a hover tooltip whose title changes before it ever shows.
     gpuTitle(p) {
       if (p.pid == null) return 'a process in another container (its pid is not visible here)';
       return [p.cmd, p.cwd && 'cwd ' + p.cwd,
-              p.started_at && 'started ' + this.runClock(Date.now() / 1000 - p.started_at) + ' ago',
+              p.started_at && 'started ' + new Date(p.started_at * 1000).toLocaleString([],
+                { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }),
               p.ssh_from && 'over ssh from ' + p.ssh_from,
               p.used_mb != null && p.used_mb + ' MiB'].filter(Boolean).join('\n');
     },
