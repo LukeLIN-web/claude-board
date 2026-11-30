@@ -85,12 +85,30 @@ def _boot_time() -> float:
         return float(next(line.split()[1] for line in f if line.startswith("btime")))
 
 
+def _stat(pid: int) -> list[str]:
+    """/proc/<pid>/stat after the command name: [state, ppid, …], or [] when gone."""
+    stat = _read(pid, "stat").decode(errors="replace")
+    return stat[stat.rfind(")") + 2:].split() if stat else []
+
+
+def _starter_env(pid: int) -> dict[str, str]:
+    """The environment that says who started `pid`: its own, or where a
+    launcher gave its worker a fresh one (vLLM's EngineCore keeps only vLLM's
+    own variables) the nearest ancestor's that still carries it."""
+    while pid > 1:
+        env = proc_environ(pid)
+        if "CLAUDE_CODE_SESSION_ID" in env or "SSH_CONNECTION" in env:
+            return env
+        rest = _stat(pid)
+        pid = int(rest[1]) if rest else 0
+    return {}
+
+
 def _proc(pid: int, boot: float) -> dict:
     """What a process runs and who started it. Times are epoch seconds rather
     than ages, so an unchanged process reads the same in every sample."""
-    env = proc_environ(pid)
-    stat = _read(pid, "stat").decode(errors="replace")
-    rest = stat[stat.rfind(")") + 2:].split() if stat else []
+    env = _starter_env(pid)
+    rest = _stat(pid)
     try:
         cwd = os.readlink(f"/proc/{pid}/cwd")
     except OSError:
