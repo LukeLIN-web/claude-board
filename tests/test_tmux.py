@@ -1500,6 +1500,14 @@ class ComposerHasTailTests(unittest.TestCase):
         )
         self.assertFalse(self._tail(cap, "/clear"))
 
+    def test_a_short_prompt_is_not_found_in_the_footer_below_the_composer(self):
+        # The shape of a live failed send: "2" submitted and running, the empty
+        # composer's footer counting "← 2 agents".
+        footer = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents\n"
+        cap = "❯ 2\n\n  Ran 1 shell command\n────────────\n❯ \n────────────\n" + footer
+        self.assertFalse(self._tail(cap, "2"))
+        self.assertTrue(self._tail(cap.replace("❯ \n", "❯ 2\n"), "2"))
+
     def test_shell_echo_without_composer_marker_is_not_landed(self):
         # If the TUI died or was suspended, its parent shell owns the pty: the
         # injected text is echoed at a bash prompt with NO composer marker on
