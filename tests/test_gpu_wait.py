@@ -3,6 +3,7 @@
 nvidia-smi and the CUDA probe are stubbed; the claims are real: real holder
 processes holding real flocks, in a lock directory of each test's own.
 """
+import ctypes
 import os
 import signal
 import subprocess
@@ -334,3 +335,30 @@ def test_a_waiting_gpu_wait_takes_a_card_as_soon_as_its_claim_ends(cli, pipes):
         timer.cancel()
         waiter.kill()
         waiter.wait()
+
+
+# ── no copies between cards ────────────────────────────────────────────────────────────
+
+
+def job_env(pid):
+    return dict(kv.split(b"=", 1) for kv in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in kv)
+
+
+def test_a_job_on_several_cards_copies_through_host_memory_and_a_one_card_job_runs_as_it_is(tmp_path, run):
+    env = {k: v for k, v in os.environ.items() if k not in ("NCCL_P2P_DISABLE", "SGLANG_SKIP_P2P_CHECK")}
+    env.update(XDG_CACHE_HOME=str(tmp_path), LD_PRELOAD="/opt/other.so")
+    two = run("sleep", "60", num_gpus=2, env=env)
+    wait_for(lambda: gpu_wait.argv_of(two.pid) == ["sleep", "60"])
+    e = job_env(two.pid)
+    first, *rest = e[b"LD_PRELOAD"].decode().split()
+    assert Path(first).parent == tmp_path / "claude-board" and rest == ["/opt/other.so"]
+    assert e[b"NCCL_P2P_DISABLE"] == b"1" and e[b"SGLANG_SKIP_P2P_CHECK"] == b"1"
+    shim = ctypes.CDLL(first)   # the runtime is told no card reaches another
+    can = ctypes.c_int(1)
+    assert shim.cudaDeviceCanAccessPeer(ctypes.byref(can), 0, 1) == 0 and can.value == 0
+    two.kill()
+    two.wait()
+    one = run("sleep", "60", num_gpus=1, env=env)
+    wait_for(lambda: gpu_wait.argv_of(one.pid) == ["sleep", "60"])
+    e = job_env(one.pid)
+    assert e[b"LD_PRELOAD"] == b"/opt/other.so" and b"NCCL_P2P_DISABLE" not in e
