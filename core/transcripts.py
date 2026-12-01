@@ -1282,6 +1282,7 @@ def _note_finished(notified: dict[str, dict], body: str, ts: str) -> Optional[st
 class _Ledger:
     """What one transcript says about its async work (see _BackgroundTasks)."""
     launched: dict      # tool_use_id -> {type, description, command}
+    calls: frozenset    # every tool_use_id this session issued
     task_ids: dict      # task_id -> tool_use_id of the launch that named it
     notified: dict      # task_id -> {tool_use_id, summary, ts}
     delivered: frozenset  # task_ids the session has taken
@@ -1307,6 +1308,7 @@ class _BackgroundTasks:
 
     def __init__(self) -> None:
         self.launched: dict[str, dict] = {}
+        self.calls: set[str] = set()
         self.task_ids: dict[str, str] = {}
         self.notified: dict[str, dict] = {}
         self.delivered: set[str] = set()
@@ -1316,6 +1318,7 @@ class _BackgroundTasks:
         t = d.get("type")
         if t == "assistant":
             for name, inp, c in _tool_uses(d):
+                self.calls.add(c.get("id") or "")
                 kind = _async_launch_kind(name, inp)
                 if kind and c.get("id"):
                     self.launched[c["id"]] = {
@@ -1369,7 +1372,7 @@ class _BackgroundTasks:
                     self.delivered.add(task_id)
 
     def result(self) -> _Ledger:
-        return _Ledger(dict(self.launched), dict(self.task_ids),
+        return _Ledger(dict(self.launched), frozenset(self.calls), dict(self.task_ids),
                        {k: dict(v) for k, v in self.notified.items()},
                        frozenset(self.delivered), self.flushed)
 
@@ -1380,6 +1383,7 @@ _background_ledger = fold_by_file(_BackgroundTasks)
 def _settle(ledgers: list[_Ledger]) -> list[dict]:
     """The work `ledgers` leave out, read as one transcript in the order given."""
     launched: dict[str, dict] = {}
+    calls: set[str] = set()
     task_ids: dict[str, str] = {}
     notified: dict[str, dict] = {}
     delivered: set[str] = set()
@@ -1387,6 +1391,7 @@ def _settle(ledgers: list[_Ledger]) -> list[dict]:
         if led.flushed:
             delivered.update(notified)
         launched.update(led.launched)
+        calls.update(led.calls)
         task_ids.update(led.task_ids)
         for task_id, n in led.notified.items():
             entry = notified.setdefault(task_id, dict(n))
@@ -1398,7 +1403,10 @@ def _settle(ledgers: list[_Ledger]) -> list[dict]:
     for task_id, n in notified.items():
         tool_use_id = n["tool_use_id"] or task_ids.get(task_id, "")
         settled.add(tool_use_id)
-        if task_id in delivered:
+        # A background subagent's own task queues its notice in this transcript
+        # too, but under a call this session never made, and the subagent takes
+        # it at its next tool boundary — not when someone types here.
+        if task_id in delivered or (n["tool_use_id"] and n["tool_use_id"] not in calls):
             continue
         info = launched.get(tool_use_id) or {
             "type": "task", "description": n["summary"][:200], "command": ""}
