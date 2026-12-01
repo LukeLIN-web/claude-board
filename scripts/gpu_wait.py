@@ -66,6 +66,12 @@ job's when a holder of one of its claim locks reads the pipe the job holds. It
 refuses, releasing none, when a card is not claimed for that job: unclaimed or
 the job of another wrapper.
 
+A job on more than one card never copies card to card: it runs with ``LD_PRELOAD`` of a shim built from
+``no_p2p_shim.c`` (the CUDA runtime is told no card reaches another, so such copies go through host memory),
+``NCCL_P2P_DISABLE=1`` and ``SGLANG_SKIP_P2P_CHECK=1``. Direct copies between cards hung a card's firmware on one box
+and silently corrupted data on others. The shim is compiled once per box into the cache directory, before the wait;
+without a C compiler a multi-card job does not start. A one-card job runs as it is.
+
 ``LOCK_DIR``, the lock names and the note are the claim protocol every copy of
 gpu_wait on a box shares, the copies runs snapshot among them: changing them
 lets two pollers load one card.
@@ -74,6 +80,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import math
 import os
 import re
@@ -88,6 +95,7 @@ SELF = os.path.abspath(__file__)
 HERE = os.path.dirname(SELF)
 HOLD = os.path.join(HERE, "gpu_hold.py")
 BUSY = os.path.join(HERE, "gpu_busy.py")
+SHIM_SRC = os.path.join(HERE, "no_p2p_shim.c")
 
 STALL_ALERT_S = 3600.0
 LOCKS_READS = 10   # /proc/locks comes a page per read: a held lock's line can slip between pages while other locks come and go
@@ -627,6 +635,28 @@ def ecc_bad_gpus() -> set[int]:
     return bad
 
 
+def no_p2p_shim() -> str:
+    """The shim's shared object, compiled from ``SHIM_SRC`` into the cache directory the first time a box needs it
+    (named by the source's hash, written under a temporary name and renamed, so racing builds do not clash)."""
+    with open(SHIM_SRC, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()[:12]
+    cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "claude-board")
+    out = os.path.join(cache, f"no_p2p_shim.{digest}.so")
+    if not os.path.exists(out):
+        os.makedirs(cache, exist_ok=True)
+        tmp = f"{out}.{os.getpid()}.tmp"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", tmp, SHIM_SRC], check=True)
+        os.replace(tmp, out)
+    return out
+
+
+def no_p2p_env(env: dict, shim: str) -> dict:
+    """``env`` for a job on several cards: the shim first in ``LD_PRELOAD`` (what the job had there stays), NCCL
+    and SGLang told not to go card to card."""
+    preload = [p for p in env.get("LD_PRELOAD", "").replace(":", " ").split() if p != shim]
+    return dict(env, LD_PRELOAD=" ".join([shim, *preload]), NCCL_P2P_DISABLE="1", SGLANG_SKIP_P2P_CHECK="1")
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["claim"]:
@@ -677,6 +707,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.fill_headroom_mb is not None and not args.hold:
         ap.error("--fill-headroom-mb needs --hold")
     exclude = tuple(int(x) for x in args.exclude.split(",") if x.strip())
+    try:   # before the wait: a box that cannot build it fails now, not once the cards are claimed
+        shim = no_p2p_shim() if args.num_gpus > 1 else None
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"[gpu_wait] cannot build the no-P2P shim for a {args.num_gpus}-card job ({e}); not starting it",
+              file=sys.stderr, flush=True)
+        sys.exit(2)
     os.makedirs(LOCK_DIR, exist_ok=True)
 
     life, heir = os.pipe()   # the claim holders read `life`; the job inherits `heir`
@@ -703,7 +739,8 @@ def main(argv: list[str] | None = None) -> None:
     os.closerange(HEIR_FD + 1, os.sysconf("SC_OPEN_MAX"))
     for sig in (signal.SIGPIPE, signal.SIGXFSZ):   # Python ignores these; exec would pass that on
         signal.signal(sig, signal.SIG_DFL)
-    os.execvpe(cmd[0], cmd, dict(os.environ, CUDA_VISIBLE_DEVICES=pin))
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=pin)
+    os.execvpe(cmd[0], cmd, no_p2p_env(env, shim) if shim else env)
 
 
 if __name__ == "__main__":
