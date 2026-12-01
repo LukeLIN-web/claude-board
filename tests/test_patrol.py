@@ -101,6 +101,17 @@ class BackgroundLedgerTests(unittest.TestCase):
                          [("undelivered", "W6 facts: prompts")])
         self.assertEqual(got[0]["ts"], transcripts._parse_ts("2026-09-08T21:00:33Z"))
 
+    def test_a_subagents_own_task_is_not_this_sessions_to_take(self):
+        # A forked subagent's background Bash reports into the parent's queue,
+        # and the subagent drains it after its current (possibly minutes-long)
+        # tool call; the parent sitting idle at end_turn is not the reader.
+        got = self._tasks([
+            _launch("t1", "Agent", {"description": "land the dev set"}),
+            _end_turn("交给后台分支了"),
+            _queue("enqueue", _notification("task9", "sub_t7")),
+        ])
+        self.assertEqual([(t["type"], t["state"]) for t in got], [("agent", "running")])
+
     def test_completion_removed_from_the_queue_is_settled(self):
         # `remove` is the row that says Claude took the item — the opposite of
         # the item still waiting, though both are `queue-operation` rows.
