@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .transcripts import _tail_lines, memo_by_file, reply_lengths
+from .transcripts import _tail_lines, memo_by_file
 
 IDLE_THRESHOLD = 300     # 5 min
 CLOSEABLE_THRESHOLD = 3600  # 1 hour
@@ -38,13 +38,6 @@ TRIAGE_PRIORITY = {
 # the answer goes in the send box like any prompt. (Claude's own picker,
 # AskUserQuestion, is a dialog and reads as waiting.)
 ASK_MARK = "【等 user 定】"
-
-# A long session whose replies have shrunk below this share of its first two
-# hours' length gets 回复变短 on its card: a long session's replies shorten as
-# its context fills, and its progress tends to flatten with them; a fresh
-# context (handoff written, then /clear) restores them. Our own long sessions
-# mostly hold their length, so this marks the rare one that doesn't.
-SHORTER = 0.6
 
 
 def asked_in(text: str) -> str:
@@ -108,17 +101,6 @@ def classify(window_dict: dict) -> dict:
 
     Returns the card's triage/triage_reason/triage_suggestion fields.
     """
-    t = _classify(window_dict)
-    tp = window_dict.get("transcript_path")
-    lengths = reply_lengths(tp) if tp and t["triage"] in ("working", "completed") else None
-    if lengths and lengths[1] < SHORTER * lengths[0]:
-        early, recent = lengths
-        t["triage_reason"] += (f"。回复变短：近 30 分钟每条 {recent} tok，开头 2 小时 {early}"
-                               f"（{round(100 * recent / early)}%），可写交接后 /clear")
-    return t
-
-
-def _classify(window_dict: dict) -> dict:
     status = window_dict.get("status", "unknown")
     idle = window_dict.get("idle_seconds", 0)
     transcript = window_dict.get("transcript_path")

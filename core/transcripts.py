@@ -1227,37 +1227,6 @@ class _SessionActivity:
 session_activity = fold_by_file(_SessionActivity)
 
 
-class _ReplyLengths:
-    """How long a session's replies run now against when it started, for the
-    card's 回复变短: (early, recent) — mean output tokens per reply over the
-    transcript's first two hours, and over the half hour up to its last reply —
-    or None until it spans three hours with enough replies in both. A reply is
-    one API message; each of its rows (one per content block) carries its usage."""
-
-    def __init__(self) -> None:
-        self.replies: dict[str, tuple[float, int]] = {}
-
-    def step(self, d: dict) -> None:
-        msg = d.get("message") or {}
-        rid, out = msg.get("id"), (msg.get("usage") or {}).get("output_tokens")
-        t = _parse_ts(d.get("timestamp", ""))
-        if d.get("type") == "assistant" and rid and isinstance(out, int) and t:
-            self.replies[rid] = (self.replies.get(rid, (t, 0))[0], out)
-
-    def result(self) -> Optional[tuple[int, int]]:
-        r = sorted(self.replies.values())
-        if not r or r[-1][0] - r[0][0] < 3 * 3600:
-            return None
-        early = [n for t, n in r if t < r[0][0] + 2 * 3600]
-        recent = [n for t, n in r if t > r[-1][0] - 1800]
-        if len(early) < 20 or len(recent) < 5:
-            return None
-        return round(sum(early) / len(early)), round(sum(recent) / len(recent))
-
-
-reply_lengths = fold_by_file(_ReplyLengths)
-
-
 # The two task-notification fields the ledger below keys on (status and summary
 # are already parsed above, for rendering the row). <task-id> is the only field
 # every row for a task carries — the final "finished" notification can omit
