@@ -656,11 +656,8 @@
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
         <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
         <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
-          <span class="flex items-center gap-2 min-w-0 font-normal">
-            <span class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
-                  :title="'runs on ' + w.host" x-text="w.host"></span>
-            <span class="text-xs text-gray-500 truncate max-w-[28rem]" :title="w.cwd" x-text="w.cwd"></span>
-          </span>
+          <span class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
+                :title="'runs on ' + w.host" x-text="w.host"></span>
         </template>
         <span x-show="timelineData?.platform && timelineData.platform !== 'claude'"
               class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
