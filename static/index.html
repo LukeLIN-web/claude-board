@@ -84,10 +84,10 @@
 </div>
 
 <!-- ===== Header ===== -->
-<header class="px-6 py-3 border-b bg-white flex items-center justify-between">
-  <div class="flex items-center gap-3">
+<header class="px-6 py-3 border-b bg-white flex flex-wrap gap-2 items-center justify-between">
+  <div class="flex flex-wrap items-center gap-3">
     <h1 class="text-xl font-bold tracking-tight">Claude Fleet</h1>
-    <div class="flex gap-1 text-xs">
+    <div class="flex flex-wrap gap-1 text-xs">
       <span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-emerald-200"
             :class="statusFilter==='working' ? 'ring-2 ring-emerald-500' : ''"
             @click="statusFilter = (statusFilter==='working' ? '' : 'working')"
@@ -115,7 +115,7 @@
          than its own host. Click to see just that machine's cards; a peer whose
          board stopped answering goes red and says so on hover, one that answers
          with old cards (stuck mid-refresh) goes amber. -->
-    <div class="flex gap-1 text-xs" x-show="hosts.length > 1">
+    <div class="flex flex-wrap gap-1 text-xs" x-show="hosts.length > 1">
       <template x-for="h in hosts" :key="h.host">
         <span class="px-2 py-0.5 rounded-full cursor-pointer border"
               :class="[hostFilter === h.host ? 'ring-2 ring-slate-400' : '',
@@ -293,7 +293,7 @@
       </div>
     </div>
   </div>
-  <div class="flex items-center gap-2">
+  <div class="flex flex-wrap items-center gap-2">
     <input type="text" placeholder="Search..." x-model="searchQuery"
            @keydown.enter="doSearch()"
            class="border rounded-lg pl-3 pr-8 py-1.5 text-sm w-64 focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -650,7 +650,7 @@
        @copy="copyAsPlainText($event)"
        class="mt-6 bg-white rounded-xl shadow border p-5" x-transition>
     <!-- Sticks below the PENDING bar so its buttons stay in reach while scrolling the timeline. -->
-    <div class="sticky z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex items-center justify-between"
+    <div class="sticky z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between"
          :style="'top:' + pendingBarH + 'px'">
       <h2 class="font-semibold flex items-center gap-2">
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
@@ -729,7 +729,7 @@
                 class="text-xs border border-gray-300 text-gray-600 px-3 py-1 rounded hover:bg-gray-100 transition">
           ⟳ Refresh</button>
         <span x-show="timelineData?.menu?.multi" class="text-xs text-gray-400">多选题：点选项勾选/取消，选完点 "Continue →"，再在确认页点 "Submit answers"。</span>
-        <span x-show="!timelineData?.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用上方输入框。</span>
+        <span x-show="!timelineData?.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用下方输入框。</span>
       </div>
     </div>
     <!-- The session's standing goal, from recaps or native goal state. Pinned rather than
@@ -776,17 +776,6 @@
              x-text="lastAssistantReply()"></pre>
         <div x-show="!lastAssistantReply()" class="text-xs text-gray-400">这条 prompt 之后还没有文字回复</div>
       </div>
-    </div>
-    <!-- Send a single prompt into this live session's tmux pane (only for live sessions) -->
-    <div class="flex items-end gap-2 mb-4" x-show="expandedKey !== null && tmuxAvailable">
-      <textarea x-model="promptDrafts[expandedKey]" rows="3"
-                placeholder="Send a prompt to this session…  (Shift+Enter to send · Enter for newline)"
-                @keydown.enter.shift.prevent="sendPrompt(expandedKey)"
-                :disabled="!!promptSending[expandedKey]"
-                class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
-      <button @click="sendPrompt(expandedKey)" :disabled="!!promptSending[expandedKey]"
-              class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
-        <span x-text="promptSending[expandedKey] ? 'Sending…' : 'Send'"></span></button>
     </div>
     <!-- Plan version history -->
     <div x-show="showPlanHistory && timelineData?.plan_history?.length" class="mb-4 bg-purple-50 rounded-lg p-4 border border-purple-200 text-sm" x-transition>
@@ -1031,6 +1020,19 @@
           </template>
         </div>
       </template>
+    </div>
+    <!-- Send a prompt into this live session's tmux pane. Below the events and stuck
+         to the screen's bottom, so a phone reading the timeline never scrolls up for it. -->
+    <div class="sticky bottom-0 z-30 bg-white -mx-5 px-5 py-2 mt-2 border-t border-gray-100 flex items-end gap-2"
+         x-show="expandedKey !== null && tmuxAvailable">
+      <textarea x-model="promptDrafts[expandedKey]" rows="3"
+                placeholder="Send a prompt to this session…  (Shift+Enter to send · Enter for newline)"
+                @keydown.enter.shift.prevent="sendPrompt(expandedKey)"
+                :disabled="!!promptSending[expandedKey]"
+                class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
+      <button @click="sendPrompt(expandedKey)" :disabled="!!promptSending[expandedKey]"
+              class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
+        <span x-text="promptSending[expandedKey] ? 'Sending…' : 'Send'"></span></button>
     </div>
   </div>
 
