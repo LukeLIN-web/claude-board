@@ -744,16 +744,29 @@ def list_claude_proc_windows(
     return windows
 
 
+def _unfiled_claude_windows(filed: list[Window]) -> list[Window]:
+    """The live `claude` processes `filed` (list_windows) doesn't already hold.
+    A process with a session file is that file's session alone: rediscovered
+    from /proc it would guess its id from the newest transcript in its cwd,
+    which can be another session's — a just-closed one, which a resume then
+    "focuses" on this unrelated pane instead of relaunching."""
+    live = [w for w in filed if w.alive]
+    return list_claude_proc_windows({w.pid for w in live},
+                                    {w.tty for w in live if w.tty},
+                                    {w.session_id for w in live if w.session_id})
+
+
 def _all_windows() -> Iterator[Window]:
     """Every window the board can resolve, cheapest source first and lazily, so
     a lookup that hits early never pays for the process discovery after it."""
-    yield from list_windows(include_dead=True)
+    filed = list_windows(include_dead=True)
+    yield from filed
     # Freshly spawned / resume-picker Claude sessions aren't backed by a
     # ~/.claude/sessions file yet — resolve them from the live process so the
     # card's actions (timeline, menu, prompt, keys, close) work, not just the
     # card's display, and so a `claude --resume <id>` parked on the summary
-    # picker resolves by id for resume/fork/locate. Empty known-sets ⇒ no dedup.
-    yield from list_claude_proc_windows(set(), set())
+    # picker resolves by id for resume/fork/locate.
+    yield from _unfiled_claude_windows(filed)
     # Live Codex and hmz sessions aren't backed by ~/.claude/sessions files;
     # they're discovered from running processes. Late import to avoid a circular
     # dependency (both import HOME_BASE from this module).
@@ -800,10 +813,7 @@ def snapshot() -> dict:
     wins = list_windows()
     # Surface live `claude` processes that haven't registered a session file yet
     # (fresh spawns / resume parked on the summary picker) so they still card.
-    known_pids = {w.pid for w in wins}
-    known_ttys = {w.tty for w in wins if w.tty}
-    known_sids = {w.session_id for w in wins if w.session_id}
-    wins.extend(list_claude_proc_windows(known_pids, known_ttys, known_sids))
+    wins.extend(_unfiled_claude_windows(wins))
     return {
         "windows": [w.to_dict() for w in wins],
         "ts": int(time.time() * 1000),

@@ -60,6 +60,20 @@ class FindWindowBySessionTests(unittest.TestCase):
         with _windows([_win("8ce5b822-aaaa")]):
             self.assertIsNone(sessions.find_window_by_session(""))
 
+    def test_a_filed_pid_is_not_rediscovered_under_another_session(self):
+        # pid 500 is on "current" per its session file. Rediscovered from /proc,
+        # it would take the newest transcript in its cwd — here a session just
+        # closed elsewhere — and a resume of that session would "focus" pid 500.
+        filed = _win("current-aaaa", pid=500, tty="/dev/pts/5")
+
+        def proc_windows(known_pids, known_ttys, known_sids=frozenset()):
+            return [] if 500 in known_pids else [_win("closed-bbbb", pid=500, tty="/dev/pts/5")]
+
+        with _windows([filed]), \
+                mock.patch.object(sessions, "list_claude_proc_windows", side_effect=proc_windows):
+            self.assertIsNone(sessions.find_window_by_session("closed-bbbb"))
+            self.assertIs(sessions.find_window_by_session("current-aaaa"), filed)
+
 
 class LocateRouteTests(unittest.TestCase):
     def test_locate_resolves_pane_and_target(self):
