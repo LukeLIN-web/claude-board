@@ -125,6 +125,12 @@ class TailRawLinesTests(unittest.TestCase):
         # More than one block back.
         self.assertEqual(transcripts.tail_raw_lines(p, 1500), lines[-1500:])
 
+    def test_a_line_longer_than_a_block_comes_back_whole(self):
+        # A transcript row with a long tool result runs to several MB.
+        lines = ["first", "x" * (3 * 64 * 1024 + 7), "last"]
+        p = self._file("".join(ln + "\n" for ln in lines))
+        self.assertEqual(transcripts.tail_raw_lines(p, 3), lines)
+
     def test_a_last_line_with_no_newline_is_kept(self):
         p = self._file('{"a": 1}\n{"b": 2}\n{"c": 3')
         self.assertEqual(transcripts.tail_raw_lines(p, 2), ['{"b": 2}', '{"c": 3'])

@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .transcripts import _tail_lines, memo_by_file
+from .transcripts import memo_by_file, reversed_rows
 
 IDLE_THRESHOLD = 300     # 5 min
 CLOSEABLE_THRESHOLD = 3600  # 1 hour
@@ -75,7 +75,7 @@ def _last_assistant_info(transcript_path: str) -> Optional[dict]:
     stop_reason = ""
     last_text = ""
     last_tool = ""
-    for d in reversed(_tail_lines(p, 40)):
+    for d in reversed_rows(p):
         if d.get("type") != "assistant":
             continue
         msg = d.get("message") or {}
