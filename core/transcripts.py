@@ -338,44 +338,52 @@ def _iter_lines(path: Path) -> Iterable[dict]:
 _TAIL_BLOCK = 64 * 1024
 
 
-def tail_raw_lines(path: str | Path, n: int) -> list[str]:
-    """The last `n` lines of a file, oldest first, without reading the rest.
+def reversed_raw_lines(path: str | Path) -> Iterator[str]:
+    """A file's lines newest first, read backward in 64 KB blocks only as far as
+    the caller goes.
 
-    Reads backward from the end in 64 KB blocks until it holds n whole lines or
-    reaches the start. A transcript runs to tens of MB and a card only wants its
-    last few dozen rows, so walking it from the top on every refresh was nearly
-    all of what the read cost. A final line with no newline yet (a row still
-    being written) is kept — parsing it is the caller's call; the line a block
-    boundary cuts through at the head is not. [] if the file is missing.
+    A transcript runs to tens of MB, and what a card wants sits at its end — but
+    not a fixed number of rows from it: after a turn the CLI writes a score of
+    bookkeeping rows, and a compaction while idle about eighty more. A final
+    line with no newline yet (a row still being written) is kept — parsing it is
+    the caller's call. Blank lines are skipped. Nothing if the file is missing.
     """
-    if n <= 0:
-        return []
-    chunks: list[bytes] = []
-    newlines = 0
     try:
         with open(path, "rb") as f:
             pos = f.seek(0, os.SEEK_END)
-            # n + 1 newlines: one may be the file's own trailing newline, and
-            # the text ahead of the first is a line cut short unless pos is 0.
-            while pos > 0 and newlines <= n:
+            parts: list[bytes] = []  # the line the read is inside, its later pieces first
+            while pos > 0:
                 step = min(_TAIL_BLOCK, pos)
                 pos -= step
                 f.seek(pos)
-                chunk = f.read(step)
-                chunks.append(chunk)
-                newlines += chunk.count(b"\n")
+                pieces = f.read(step).split(b"\n")
+                if len(pieces) == 1:
+                    parts.append(pieces[0])
+                    continue
+                parts.append(pieces[-1])
+                for ln in (b"".join(reversed(parts)), *reversed(pieces[1:-1])):
+                    if ln.strip():
+                        yield ln.decode("utf-8", "replace")
+                parts = [pieces[0]]
+            ln = b"".join(reversed(parts))
+            if ln.strip():
+                yield ln.decode("utf-8", "replace")
     except OSError:
-        return []
-    lines = b"".join(reversed(chunks)).split(b"\n")
-    if lines[-1] == b"":
-        lines.pop()
-    if pos > 0:
-        lines.pop(0)
-    return [ln.decode("utf-8", "replace") for ln in lines[-n:]]
+        return
+
+
+def tail_raw_lines(path: str | Path, n: int) -> list[str]:
+    """The last `n` lines of a file, oldest first (see reversed_raw_lines)."""
+    return list(islice(reversed_raw_lines(path), max(n, 0)))[::-1]
 
 
 def _tail_lines(path: Path, n: int) -> list[dict]:
     return list(_parse_rows(tail_raw_lines(path, n)))
+
+
+def reversed_rows(path: str | Path) -> Iterator[dict]:
+    """A transcript's rows newest first, read only as far as the caller goes."""
+    return _parse_rows(reversed_raw_lines(path))
 
 
 def _tool_uses(d: dict) -> Iterator[tuple[str, dict, dict]]:
@@ -1095,9 +1103,8 @@ _consumed_prompts = fold_by_file(_ConsumedPrompts)
 @memo_by_file
 def current_task_hint(path: str | Path) -> Optional[str]:
     """Best-effort one-liner of what this session is currently doing."""
-    raw = _tail_lines(Path(path), 30)
-    # Walk back to the most informative event.
-    for d in reversed(raw):
+    # Walk back to the most informative event, however many rows came after it.
+    for d in reversed_rows(path):
         for ev in reversed(_normalize(d)):
             if ev.kind == "tool_use" and ev.tool:
                 key_args = ", ".join(f"{k}={v!r}" for k, v in list(ev.extra.items())[:2])

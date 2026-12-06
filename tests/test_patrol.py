@@ -29,6 +29,26 @@ def _end_turn(text):
                         "content": [{"type": "text", "text": text}]}}
 
 
+def _idle_compaction():
+    """What Claude Code (2.1.337) writes after a turn when it compacts a session
+    that sat idle: bookkeeping rows, the boundary, the summary as a user turn,
+    the files and listings it attaches again, and a notice — about eighty rows."""
+    book = [{"type": t} for t in ("last-prompt", "custom-title", "agent-name", "mode",
+                                  "permission-mode", "session-owner", "atis-latch",
+                                  "api-request-route", "data-flow-records")]
+    ts = "2026-09-08T21:53:31Z"
+    return [*book * 6,
+            {"type": "system", "subtype": "compact_boundary", "timestamp": ts,
+             "content": "Conversation compacted", "compactMetadata": {"trigger": "auto"}},
+            {"type": "user", "timestamp": ts, "isCompactSummary": True,
+             "message": {"content": "This session is being continued from a previous "
+                                    "conversation that ran out of context."}},
+            *[{"type": "attachment", "timestamp": ts, "attachment": {"type": "file"}}] * 12,
+            {"type": "system", "subtype": "informational", "timestamp": ts,
+             "content": "Compacted while idle, before the prompt cache expired"},
+            *book]
+
+
 def _notification(task_id, tool_use_id="", status="completed", summary="Agent finished"):
     tool = f"<tool-use-id>{tool_use_id}</tool-use-id>\n" if tool_use_id else ""
     return (f"<task-notification>\n<task-id>{task_id}</task-id>\n{tool}"
@@ -416,6 +436,16 @@ class ClassifyTests(unittest.TestCase):
         got = self._classify([_launch("t1", "Bash", {"command": "pytest"})])
         self.assertEqual(got["triage"], "stalled")
         self.assertEqual(got["triage_suggestion"], "需要用户介入")
+
+    def test_an_idle_compaction_leaves_the_card_on_the_turn_before_it(self):
+        # Read from a fixed tail of rows, the card lost the reply behind them:
+        # no text, and an hour on "closeable" for a turn still waiting on the
+        # person's answer.
+        rows = [_end_turn(f"跑完了。\n\n{patrol.ASK_MARK}A 还是 B？"), *_idle_compaction()]
+        got = self._classify(rows, idle_seconds=7200)
+        self.assertEqual((got["triage"], got["triage_reason"]), ("completed", "在问：A 还是 B？"))
+        self.assertEqual(transcripts.current_task_hint(write_jsonl(rows, ensure_ascii=False)),
+                         "跑完了。")
 
     def test_background_work_outranks_a_long_idle(self):
         # Idle past the closeable threshold with a subagent still out: the card
