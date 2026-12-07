@@ -8,6 +8,10 @@
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 <style>
   [x-cloak] { display: none !important; }
+  /* The PENDING bar (--pbh tall) floats at the top of the screen, and from md up the header (--hdr) beneath it;
+     --top is what they cover, which whatever sticks or scrolls into view keeps clear of. */
+  :root { --pbh: 0px; --hdr: 0px; --top: var(--pbh); scroll-padding-top: var(--top); }
+  @media (min-width: 768px) { :root { --top: calc(var(--pbh) + var(--hdr)); } }
   @keyframes pulse-red { 0%,100%{opacity:1} 50%{opacity:.5} }
   .pulse-red { animation: pulse-red 1.2s ease-in-out infinite; }
   .triage-working { background-color: #10b981; }
@@ -25,7 +29,7 @@
     .split { display: grid; grid-template-columns: clamp(20rem, 40%, 48rem) 1fr;
              grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
     .split > .split-detail { grid-column: 2; grid-row: 1 / span 2; margin-top: 0;
-             position: sticky; top: calc(var(--pbh) + 1rem); height: calc(100vh - var(--pbh) - 2rem);
+             position: sticky; top: calc(var(--top) + 1rem); height: calc(100vh - var(--top) - 2rem);
              display: flex; flex-direction: column; overflow-y: auto; }
     .split .split-head { top: 0; }
     .split .split-hide { display: none; }
@@ -82,7 +86,7 @@
 <!-- ===== Top bar: pending permissions ===== -->
 <div class="sticky top-0 z-50 bg-red-600 text-white px-4 py-2 shadow-lg flex items-center gap-3 text-sm"
      x-show="waitingWindows.length > 0" x-transition
-     x-init="new ResizeObserver(() => pendingBarH = $el.offsetHeight).observe($el)">
+     x-init="new ResizeObserver(() => document.documentElement.style.setProperty('--pbh', $el.offsetHeight + 'px')).observe($el)">
   <span class="font-bold shrink-0">PENDING (<span x-text="waitingWindows.length"></span>)</span>
   <div class="flex gap-2 overflow-x-auto">
     <template x-for="w in waitingWindows" :key="w.key">
@@ -98,19 +102,21 @@
 </div>
 
 <!-- ===== Header ===== -->
-<header class="px-6 py-3 border-b bg-white flex flex-wrap gap-2 items-center justify-between">
+<header class="md:sticky md:top-[var(--pbh)] z-50 px-6 py-3 border-b bg-white flex flex-wrap gap-2 items-center justify-between"
+        x-init="new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $el.offsetHeight + 'px')).observe($el)">
   <div class="flex flex-wrap items-center gap-3">
     <h1 class="text-xl font-bold tracking-tight">Claude Fleet</h1>
     <div class="flex flex-wrap gap-1 text-xs">
-      <span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-emerald-200"
+      <!-- The busy / waiting / idle counts and the machine chips below are hidden for now (`hidden`). -->
+      <span class="hidden bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-emerald-200"
             :class="statusFilter==='working' ? 'ring-2 ring-emerald-500' : ''"
             @click="statusFilter = (statusFilter==='working' ? '' : 'working')"
             x-text="counts.busy + ' busy'"></span>
-      <span class="bg-red-100 text-red-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-red-200"
+      <span class="hidden bg-red-100 text-red-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-red-200"
             :class="statusFilter==='waiting_perm' ? 'ring-2 ring-red-500' : ''"
             @click="statusFilter = (statusFilter==='waiting_perm' ? '' : 'waiting_perm')"
             x-show="counts.waiting > 0" x-text="counts.waiting + ' waiting'"></span>
-      <span class="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full cursor-pointer hover:bg-gray-200"
+      <span class="hidden bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full cursor-pointer hover:bg-gray-200"
             :class="statusFilter==='completed' || statusFilter==='closeable' ? 'ring-2 ring-gray-400' : ''"
             @click="statusFilter = (statusFilter==='completed' ? 'closeable' : statusFilter==='closeable' ? '' : 'completed')"
             x-text="counts.idle + ' idle'"></span>
@@ -129,7 +135,7 @@
          than its own host. Click to see just that machine's cards; a peer whose
          board stopped answering goes red and says so on hover, one that answers
          with old cards (stuck mid-refresh) goes amber. -->
-    <div class="flex flex-wrap gap-1 text-xs" x-show="hosts.length > 1">
+    <div class="hidden flex flex-wrap gap-1 text-xs" x-show="hosts.length > 1">
       <template x-for="h in hosts" :key="h.host">
         <span class="px-2 py-0.5 rounded-full cursor-pointer border"
               :class="[hostFilter === h.host ? 'ring-2 ring-slate-400' : '',
@@ -150,13 +156,13 @@
           class="text-xs bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded-full"
           :title="'这里只有本机的卡。' + polledBy.join('、') + ' 的 board 在汇总这台；设 FLEET_UPSTREAM 指向它，就能在这里看全集群'"
           x-text="'只显示本机 · 全集群在 ' + polledBy.join('、')"></span>
-    <!-- Skills / Memory buttons -->
+    <!-- Skills / Memory buttons, hidden for now (`hidden`) -->
     <button @click="showSkills = !showSkills; if(showSkills) loadSkills()"
-            class="text-xs border px-2 py-1 rounded hover:bg-blue-50 transition"
+            class="hidden text-xs border px-2 py-1 rounded hover:bg-blue-50 transition"
             :class="showSkills ? 'border-blue-400 text-blue-600 bg-blue-50' : 'border-gray-200 text-gray-600'">
       Skills</button>
     <button @click="showMemory = !showMemory; if(showMemory) loadMemory()"
-            class="text-xs border px-2 py-1 rounded hover:bg-purple-50 transition"
+            class="hidden text-xs border px-2 py-1 rounded hover:bg-purple-50 transition"
             :class="showMemory ? 'border-purple-400 text-purple-600 bg-purple-50' : 'border-gray-200 text-gray-600'">
       Memory</button>
     <!-- Plan usage: each machine's board opens a throwaway claude, reads
@@ -486,7 +492,7 @@
   </div>
 
   <!-- Cards, the timeline and history; the .split rules in <style> lay them side by side. -->
-  <div :class="timelineOpen && 'split'" :style="'--pbh:' + pendingBarH + 'px'">
+  <div :class="timelineOpen && 'split'">
   <!-- ===== Window cards, one group per repo ===== -->
   <div class="space-y-4">
     <template x-for="g in repoGroups" :key="g.name">
@@ -684,8 +690,8 @@
        x-show="timelineOpen"
        @copy="copyAsPlainText($event)"
        class="split-detail mt-6 bg-white rounded-xl shadow border p-5">
-    <!-- Sticks below the PENDING bar so its buttons stay in reach while scrolling the timeline. -->
-    <div class="split-head sticky top-[var(--pbh)] z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
+    <!-- Sticks below the floating bars so its buttons stay in reach while scrolling the timeline. -->
+    <div class="split-head sticky top-[var(--top)] z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
       <h2 class="font-semibold flex items-center gap-2">
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
         <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
@@ -1372,7 +1378,6 @@ function fleet() {
     btwExpanded: {},
     assistantFontPx: Number(localStorage.getItem('assistantFontPx')) || 14,
     collapsedRepos: JSON.parse(localStorage.getItem('collapsedRepos') || '{}'),
-    pendingBarH: 0,
 
     toggleRepo(name) {
       if (this.collapsedRepos[name]) delete this.collapsedRepos[name];
