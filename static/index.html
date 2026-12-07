@@ -23,17 +23,17 @@
   .toast-enter { animation: slideIn .3s ease-out; }
   @keyframes slideIn { from{transform:translateY(1rem);opacity:0} to{transform:translateY(0);opacity:1} }
   /* As many 18rem columns as fit, at most four. */
-  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(18rem, 100%), 25% - 1rem), 1fr)); }
+  .card-grid { --cp: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(18rem, 100%), 25% - 1rem), 1fr)); }
   /* A timeline open on a wide screen: cards and history on the left, the timeline pinned on the right. */
   @media (min-width: 1024px) {
-    .split { display: grid; grid-template-columns: clamp(20rem, 40%, 48rem) 1fr;
+    .split { display: grid; grid-template-columns: clamp(18rem, 34%, 38rem) 1fr;
              grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
     .split > .split-detail { grid-column: 2; grid-row: 1 / span 2; margin-top: 0;
              position: sticky; top: calc(var(--top) + 1rem); height: calc(100vh - var(--top) - 2rem);
              display: flex; flex-direction: column; overflow-y: auto; }
     .split .split-head { top: 0; }
     .split .split-hide { display: none; }
-    .split .card-grid { gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
+    .split .card-grid { --cp: .625rem; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr)); }
     .split .split-fill { flex: 1; min-height: 12rem; max-height: none; }
   }
 </style>
@@ -102,10 +102,10 @@
 </div>
 
 <!-- ===== Header ===== -->
-<header class="md:sticky md:top-[var(--pbh)] z-50 px-6 py-3 border-b bg-white flex flex-wrap gap-2 items-center justify-between"
+<header class="md:sticky md:top-[var(--pbh)] z-50 px-4 py-1.5 border-b bg-white flex flex-wrap gap-2 items-center justify-between"
         x-init="new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $el.offsetHeight + 'px')).observe($el)">
-  <div class="flex flex-wrap items-center gap-3">
-    <h1 class="text-xl font-bold tracking-tight">Claude Fleet</h1>
+  <div class="flex flex-wrap items-center gap-2">
+    <h1 class="text-base font-bold tracking-tight">Claude Fleet</h1>
     <div class="flex flex-wrap gap-1 text-xs">
       <!-- The busy / waiting / idle counts and the machine chips below are hidden for now (`hidden`). -->
       <span class="hidden bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-emerald-200"
@@ -158,11 +158,11 @@
           x-text="'只显示本机 · 全集群在 ' + polledBy.join('、')"></span>
     <!-- Skills / Memory buttons, hidden for now (`hidden`) -->
     <button @click="showSkills = !showSkills; if(showSkills) loadSkills()"
-            class="hidden text-xs border px-2 py-1 rounded hover:bg-blue-50 transition"
+            class="hidden text-xs border px-2 py-0.5 rounded hover:bg-blue-50 transition"
             :class="showSkills ? 'border-blue-400 text-blue-600 bg-blue-50' : 'border-gray-200 text-gray-600'">
       Skills</button>
     <button @click="showMemory = !showMemory; if(showMemory) loadMemory()"
-            class="hidden text-xs border px-2 py-1 rounded hover:bg-purple-50 transition"
+            class="hidden text-xs border px-2 py-0.5 rounded hover:bg-purple-50 transition"
             :class="showMemory ? 'border-purple-400 text-purple-600 bg-purple-50' : 'border-gray-200 text-gray-600'">
       Memory</button>
     <!-- Plan usage: each machine's board opens a throwaway claude, reads
@@ -170,7 +170,7 @@
          Codex's (core/usage.py). Per machine because each has its own login. -->
     <div class="relative" @click.outside="showUsage = false">
       <button @click="showUsage = !showUsage; if (showUsage) loadUsage()"
-              class="text-xs border px-2 py-1 rounded hover:bg-amber-50 transition"
+              class="text-xs border px-2 py-0.5 rounded hover:bg-amber-50 transition"
               :class="showUsage ? 'border-amber-400 text-amber-700 bg-amber-50' : 'border-gray-200 text-gray-600'">
         Usage</button>
       <div x-show="showUsage" x-cloak
@@ -217,7 +217,7 @@
          the card; anything else shows what it runs, the rest on hover. -->
     <div class="relative" x-show="gpus.length" @click.outside="showGpus = false">
       <button @click="showGpus = !showGpus"
-              class="text-xs border px-2 py-1 rounded hover:bg-teal-50 transition"
+              class="text-xs border px-2 py-0.5 rounded hover:bg-teal-50 transition"
               :class="showGpus ? 'border-teal-400 text-teal-700 bg-teal-50' : 'border-gray-200 text-gray-600'">
         GPUs</button>
       <div x-show="showGpus" x-cloak
@@ -260,7 +260,7 @@
     <!-- New session (tmux spawn) — hidden when tmux is unavailable -->
     <div class="relative" x-show="tmuxAvailable" @click.outside="showSpawn = false">
       <button @click="showSpawn = !showSpawn; if (showSpawn) refreshSpawnDirs()"
-              class="text-xs border px-2 py-1 rounded hover:bg-emerald-50 transition"
+              class="text-xs border px-2 py-0.5 rounded hover:bg-emerald-50 transition"
               :class="showSpawn ? 'border-emerald-400 text-emerald-600 bg-emerald-50' : 'border-gray-200 text-gray-600'">
         + New session</button>
       <div x-show="showSpawn" x-cloak
@@ -316,9 +316,9 @@
   <div class="flex flex-wrap items-center gap-2">
     <input type="text" placeholder="Search..." x-model="searchQuery"
            @keydown.enter="doSearch()"
-           class="border rounded-lg pl-3 pr-8 py-1.5 text-sm w-64 focus:outline-none focus:ring-2 focus:ring-blue-400">
-    <button @click="doSearch()" class="text-gray-400 hover:text-gray-700 text-sm">Search</button>
-    <select x-model="statusFilter" class="border rounded-lg px-2 py-1.5 text-sm bg-white">
+           class="border rounded-lg px-2 py-0.5 text-xs w-48 focus:outline-none focus:ring-2 focus:ring-blue-400">
+    <button @click="doSearch()" class="text-gray-400 hover:text-gray-700 text-xs">Search</button>
+    <select x-model="statusFilter" class="border rounded-lg px-1 py-0.5 text-xs bg-white">
       <option value="">All</option>
       <option value="working">working</option>
       <option value="waiting_perm">waiting</option>
@@ -329,7 +329,7 @@
   </div>
 </header>
 
-<main class="px-6 py-4">
+<main class="px-4 py-3">
 
   <!-- ===== Skills panel ===== -->
   <div x-show="showSkills && skillsList" class="mb-4 bg-white rounded-xl shadow-sm border p-4" x-transition>
@@ -515,7 +515,7 @@
                  :class="{ 'ring-2 ring-red-400': needsYou(w), 'ring-2 ring-blue-400': expandedKey === w.key,
                            'opacity-50': w.peer_stale }"
                  @click="toggleExpand(w.key)">
-              <div class="p-4 pb-2">
+              <div class="p-[var(--cp)] pb-2">
                 <div class="flex items-center gap-2 mb-1">
                   <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
                   <span class="font-semibold text-sm truncate" x-text="groupTitle(w)" :title="cardTitle(w)"></span>
@@ -531,7 +531,7 @@
                 </div>
                 <div class="text-xs text-gray-500 truncate" x-text="w.cwd"></div>
               </div>
-              <div class="px-4 pb-2 text-xs space-y-1">
+              <div class="px-[var(--cp)] pb-2 text-xs space-y-1">
                 <!-- The GPUs (host:index) this session's processes are on, from the
                      GPU rows the snapshot carries (core/gpus.py attach). -->
                 <div x-show="w.gpus?.length" class="text-[10px] font-medium text-teal-800 bg-teal-50 rounded px-1.5 py-0.5 truncate"
@@ -644,7 +644,7 @@
                   pid <span x-text="w.pid"></span>
                 </div>
               </div>
-              <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
+              <div class="px-[var(--cp)] pb-[var(--cp)] pt-1 flex gap-2 flex-wrap" @click.stop>
                 <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
                 <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
                 <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
@@ -808,12 +808,13 @@
     <!-- Most recent prompt the user sent, and the reply to it — always visible while a session is open -->
     <div class="mb-3 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2" x-show="timelineData && lastUserPrompt()">
       <div class="text-[10px] font-semibold text-blue-700 uppercase tracking-wide mb-1">最近发送的 prompt</div>
-      <pre class="text-xs text-blue-900 whitespace-pre-wrap break-words max-h-32 overflow-y-auto m-0 font-sans" x-text="lastUserPrompt()"></pre>
+      <pre class="text-blue-900 whitespace-pre-wrap break-words max-h-32 overflow-y-auto m-0 font-sans"
+           :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastUserPrompt()"></pre>
       <div class="mt-2 pt-2 border-t border-blue-200">
         <div class="text-[10px] font-semibold text-emerald-700 uppercase tracking-wide mb-1">最近的回复</div>
         <pre x-show="lastAssistantReply()"
-             class="text-xs text-gray-800 whitespace-pre-wrap break-words max-h-48 overflow-y-auto m-0 font-sans"
-             x-text="lastAssistantReply()"></pre>
+             class="text-gray-800 whitespace-pre-wrap break-words max-h-48 overflow-y-auto m-0 font-sans"
+             :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastAssistantReply()"></pre>
         <div x-show="!lastAssistantReply()" class="text-xs text-gray-400">这条 prompt 之后还没有文字回复</div>
       </div>
     </div>

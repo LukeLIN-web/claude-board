@@ -428,10 +428,9 @@ def _apply_instance_label(html: str) -> str:
         f"<title>Claude Fleet · {label}</title>",
     )
     html = html.replace(
-        '<h1 class="text-xl font-bold tracking-tight">Claude Fleet</h1>',
-        '<h1 class="text-xl font-bold tracking-tight">Claude Fleet'
-        ' <span class="text-xs font-normal align-middle bg-slate-200'
-        ' text-slate-700 px-2 py-0.5 rounded-full">' + label + "</span></h1>",
+        "Claude Fleet</h1>",
+        'Claude Fleet <span class="text-xs font-normal align-middle bg-slate-200'
+        ' text-slate-700 px-1.5 rounded-full">' + label + "</span></h1>",
     )
     return html
 
