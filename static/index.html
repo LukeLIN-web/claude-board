@@ -639,8 +639,7 @@
                 </div>
               </div>
               <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
-                <!-- split-hide: beside an open timeline, whose header has the same actions and prompt box. -->
-                <div class="contents split-hide" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
+                <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
                 <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
                 <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
                      x-show="w.triage === 'waiting_perm' && tmuxAvailable">
@@ -660,7 +659,8 @@
                                   : 'Sends key 1 (Yes / first option)'"
                           x-text="GATES[w.waiting_for]?.yes || 'Quick Approve (1)'"></button>
                 </div>
-                <!-- Send a single prompt into this session's tmux pane (hidden when tmux unavailable) -->
+                <!-- Send a single prompt into this session's tmux pane (hidden when tmux unavailable,
+                     and beside an open timeline, which has its own prompt box) -->
                 <div class="split-hide flex items-end gap-2 w-full mt-1" x-show="tmuxAvailable">
                   <textarea x-model="promptDrafts[w.key]" rows="3"
                          placeholder="Send a prompt…  (Shift+Enter to send · Enter for newline)"
