@@ -29,12 +29,13 @@
     .split { display: grid; grid-template-columns: clamp(18rem, 34%, 38rem) 1fr;
              grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
     .split > .split-detail { grid-column: 2; grid-row: 1 / span 2; margin-top: 0;
-             position: sticky; top: calc(var(--top) + 1rem); height: calc(100vh - var(--top) - 2rem);
+             position: sticky; top: calc(var(--top) + .5rem); height: calc(100vh - var(--top) - 1rem);
              display: flex; flex-direction: column; overflow-y: auto; }
     .split .split-head { top: 0; }
     .split .split-hide { display: none; }
     .split .card-grid { --cp: .625rem; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr)); }
-    .split .split-fill { flex: 1; min-height: 12rem; max-height: none; }
+    .split .split-pins { overflow-y: auto; }
+    .split .split-fill { flex: 1; min-height: max(12rem, 50%); max-height: none; }
   }
 </style>
 </head>
@@ -689,9 +690,9 @@
   <div x-ref="timelinePanel"
        x-show="timelineOpen"
        @copy="copyAsPlainText($event)"
-       class="split-detail mt-6 bg-white rounded-xl shadow border p-5">
+       class="split-detail mt-6 bg-white rounded-xl shadow border p-4">
     <!-- Sticks below the floating bars so its buttons stay in reach while scrolling the timeline. -->
-    <div class="split-head sticky top-[var(--top)] z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
+    <div class="split-head sticky top-[var(--top)] z-40 bg-white -mx-4 px-4 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
       <h2 class="font-semibold flex items-center gap-2">
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
         <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
@@ -772,11 +773,14 @@
         <span x-show="!timelineData?.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用下方输入框。</span>
       </div>
     </div>
+    <!-- The pinned boxes: goal, loop, the latest prompt and reply. Beside the cards they
+         give up height before the timeline does (.split-pins) and scroll instead. -->
+    <div class="split-pins flex flex-col gap-2 mb-2">
     <!-- The session's standing goal, from recaps or native goal state. Pinned rather than
          left in the timeline: a goal is stated once and then buried under a few
          hundred tool rows, which is exactly when someone opens the board to ask
          what this session is for. -->
-    <div class="mb-3 bg-cyan-50 border border-cyan-200 rounded-lg px-3 py-2" x-show="timelineData?.goal?.text">
+    <div class="bg-cyan-50 border border-cyan-200 rounded-lg px-3 py-1.5" x-show="timelineData?.goal?.text">
       <div class="flex items-baseline gap-2 mb-1">
         <span class="text-[10px] font-semibold text-cyan-800 uppercase tracking-wide">🎯 goal</span>
         <span class="text-[10px] text-cyan-600/70"
@@ -794,7 +798,7 @@
          goal, plus one of its own: a loop keeps producing turns nobody just
          sent, and without the banner the timeline reads as a session that talks
          to itself. It disappears the moment the loop is stopped. -->
-    <div class="mb-3 bg-violet-50 border border-violet-200 rounded-lg px-3 py-2" x-show="timelineData?.loop?.text">
+    <div class="bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5" x-show="timelineData?.loop?.text">
       <div class="flex items-baseline gap-2 mb-1">
         <span class="text-[10px] font-semibold text-violet-800 uppercase tracking-wide">🔁 loop</span>
         <span class="text-[10px] text-violet-600/70"
@@ -806,17 +810,18 @@
            :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="timelineData?.loop?.text || ''"></pre>
     </div>
     <!-- Most recent prompt the user sent, and the reply to it — always visible while a session is open -->
-    <div class="mb-3 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2" x-show="timelineData && lastUserPrompt()">
+    <div class="bg-blue-50 border border-blue-200 rounded-lg px-3 py-1.5" x-show="timelineData && lastUserPrompt()">
       <div class="text-[10px] font-semibold text-blue-700 uppercase tracking-wide mb-1">最近发送的 prompt</div>
-      <pre class="text-blue-900 whitespace-pre-wrap break-words max-h-32 overflow-y-auto m-0 font-sans"
+      <pre class="text-blue-900 whitespace-pre-wrap break-words max-h-[4.5em] overflow-y-auto m-0 font-sans"
            :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastUserPrompt()"></pre>
       <div class="mt-2 pt-2 border-t border-blue-200">
         <div class="text-[10px] font-semibold text-emerald-700 uppercase tracking-wide mb-1">最近的回复</div>
         <pre x-show="lastAssistantReply()"
-             class="text-gray-800 whitespace-pre-wrap break-words max-h-48 overflow-y-auto m-0 font-sans"
+             class="text-gray-800 whitespace-pre-wrap break-words max-h-[9em] overflow-y-auto m-0 font-sans"
              :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastAssistantReply()"></pre>
         <div x-show="!lastAssistantReply()" class="text-xs text-gray-400">这条 prompt 之后还没有文字回复</div>
       </div>
+    </div>
     </div>
     <!-- Plan version history -->
     <div x-show="showPlanHistory && timelineData?.plan_history?.length" class="mb-4 bg-purple-50 rounded-lg p-4 border border-purple-200 text-sm" x-transition>
@@ -1064,13 +1069,13 @@
     </div>
     <!-- Send a prompt into this live session's tmux pane. Below the events and stuck
          to the screen's bottom, so a phone reading the timeline never scrolls up for it. -->
-    <div class="sticky bottom-0 z-30 bg-white -mx-5 px-5 py-2 mt-2 border-t border-gray-100 flex items-end gap-2"
+    <div class="sticky bottom-0 z-30 bg-white -mx-4 px-4 py-2 mt-2 border-t border-gray-100 flex items-end gap-2"
          x-show="expandedKey !== null && tmuxAvailable">
-      <textarea x-model="promptDrafts[expandedKey]" rows="3"
+      <textarea x-model="promptDrafts[expandedKey]" rows="2"
                 placeholder="Send a prompt to this session…  (Shift+Enter to send · Enter for newline)"
                 @keydown.enter.shift.prevent="sendPrompt(expandedKey)"
                 :disabled="!!promptSending[expandedKey]"
-                class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
+                class="text-sm leading-snug border border-gray-200 rounded px-3 py-1.5 flex-1 resize-y min-h-[3.25rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
       <button @click="sendPrompt(expandedKey)" :disabled="!!promptSending[expandedKey]"
               class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
         <span x-text="promptSending[expandedKey] ? 'Sending…' : 'Send'"></span></button>
