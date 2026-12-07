@@ -18,6 +18,18 @@
   pre { white-space: pre-wrap; word-break: break-all; }
   .toast-enter { animation: slideIn .3s ease-out; }
   @keyframes slideIn { from{transform:translateY(1rem);opacity:0} to{transform:translateY(0);opacity:1} }
+  /* As many 18rem columns as fit, at most four. */
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(18rem, 100%), 25% - 1rem), 1fr)); }
+  /* A timeline open on a wide screen: cards and history on the left, the timeline pinned on the right. */
+  @media (min-width: 1024px) {
+    .split { display: grid; grid-template-columns: clamp(20rem, 30%, 28rem) 1fr;
+             grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
+    .split > .split-detail { grid-column: 2; grid-row: 1 / span 2; margin-top: 0;
+             position: sticky; top: calc(var(--pbh) + 1rem); height: calc(100vh - var(--pbh) - 2rem);
+             display: flex; flex-direction: column; overflow-y: auto; }
+    .split .split-head { top: 0; }
+    .split .split-fill { flex: 1; min-height: 12rem; max-height: none; }
+  }
 </style>
 </head>
 
@@ -471,187 +483,206 @@
     </div>
   </div>
 
-  <!-- ===== Window cards grid ===== -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-    <template x-for="w in filteredWindows" :key="w.key">
-      <div class="bg-white rounded-xl shadow-sm border hover:shadow-md transition cursor-pointer relative"
-           :class="{ 'ring-2 ring-red-400': needsYou(w), 'ring-2 ring-blue-400': expandedKey === w.key,
-                     'opacity-50': w.peer_stale }"
-           @click="toggleExpand(w.key)">
-        <div class="p-4 pb-2">
-          <div class="flex items-center gap-2 mb-1">
-            <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
-            <span class="font-semibold text-sm truncate" x-text="w.name || w.first_input || w.project_name"></span>
-            <span class="text-[10px] text-white px-1.5 rounded-full shrink-0 font-medium"
-                  :class="platformClass(w.platform)"
-                  x-text="w.platform === 'codex' || w.platform === 'hmz' ? w.platform : 'cc'"></span>
-            <span class="text-[10px] px-1.5 rounded-full text-white shrink-0" :class="'triage-' + w.triage"
-                  x-text="w.triage"></span>
-            <span x-show="hosts.length > 1"
-                  class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
-                  :title="w.peer_stale ? 'this machine\'s board has not refreshed its cards lately' : 'runs on ' + w.host"
-                  x-text="w.host"></span>
-          </div>
-          <div class="text-xs text-gray-500 truncate" x-text="w.cwd"></div>
-        </div>
-        <div class="px-4 pb-2 text-xs space-y-1">
-          <!-- The GPUs (host:index) this session's processes are on, from the
-               GPU rows the snapshot carries (core/gpus.py attach). -->
-          <div x-show="w.gpus?.length" class="text-[10px] font-medium text-teal-800 bg-teal-50 rounded px-1.5 py-0.5 truncate"
-               x-text="'GPU ' + (w.gpus || []).join(' ')"></div>
-          <div class="text-gray-600 truncate" x-show="w.current_task" x-text="w.current_task"></div>
-          <!-- Latest turn error (codex): the turn died with no reply, so without
-               this line the card looks like the session simply never answered -->
-          <div class="text-red-600 bg-red-50 rounded px-1.5 py-0.5" x-show="w.last_error"
-               :title="w.last_error" x-text="'⚠ ' + w.last_error"></div>
-          <div class="text-gray-500 italic" x-text="cardText(w, w.triage_reason)"></div>
-          <!-- What an hmz run has spent — its bill, the tokens its agents wrote,
-               how long it has run — against the budget it runs under, worded as
-               hmz's own status bar and budget menu word them. The tooltip has
-               the tokens by kind and the models they went on. -->
-          <div x-show="w.spend_label || w.budget_label" class="text-[10px] rounded px-1.5 py-0.5 truncate"
-               :class="w.over_budget ? 'text-amber-800 bg-amber-50' : 'text-violet-800 bg-violet-50'"
-               :title="w.spend_title">
-            <span class="font-medium" x-show="w.spend_label" x-text="'💸 ' + cardText(w, w.spend_label)"></span>
-            <span x-show="w.budget_label" :class="w.over_budget ? 'text-amber-600' : 'text-violet-500'"
-                  x-text="(w.spend_label ? ' · ' : '') + 'budget ' + w.budget_label"></span>
-          </div>
-          <!-- Background shells / tasks -->
-          <div x-show="w.shell_proc_count > 0 || w.background_tasks?.length" class="space-y-0.5">
-            <div class="flex items-center gap-1 flex-wrap">
-              <span x-show="w.shell_proc_count > 0"
-                    class="text-[10px] font-medium text-amber-800 bg-amber-100 rounded px-1.5 py-0.5"
-                    x-text="'🐚 ' + w.shell_proc_count + ' shell'"></span>
-              <span x-show="(w.background_tasks||[]).some(t => t.type === 'monitor')"
-                    class="text-[10px] font-medium text-amber-800 bg-amber-100 rounded px-1.5 py-0.5"
-                    x-text="'👁 ' + (w.background_tasks||[]).filter(t => t.type === 'monitor').length + ' monitor'"></span>
-            </div>
-            <template x-for="(bt, i) in (w.background_tasks||[])" :key="i">
-              <div class="text-[10px] rounded px-1.5 py-0.5 truncate"
-                   :class="bt.state === 'undelivered' ? 'text-red-700 bg-red-50' : 'text-amber-700 bg-amber-50'">
-                <span class="font-medium"
-                      x-text="{monitor: 'Monitor', agent: 'Agent', task: '任务'}[bt.type] || 'Bash bg'"></span>:
-                <span x-text="bt.description || bt.command"></span>
-                <span x-show="bt.state === 'undelivered'" class="font-medium">— 已完成，通知没被取走</span>
+  <!-- Cards, the timeline and history; the .split rules in <style> lay them side by side. -->
+  <div :class="timelineOpen && 'split'" :style="'--pbh:' + pendingBarH + 'px'">
+  <!-- ===== Window cards, one group per repo ===== -->
+  <div class="space-y-4">
+    <template x-for="g in repoGroups" :key="g.name">
+      <section>
+        <button class="flex items-center gap-2 mb-2 text-sm hover:text-gray-900" @click="toggleRepo(g.name)">
+          <span class="text-gray-400 w-3" x-text="collapsedRepos[g.name] ? '▸' : '▾'"></span>
+          <span class="font-semibold text-gray-700" x-text="g.name"></span>
+          <span class="text-xs text-gray-400" x-text="g.windows.length"></span>
+          <!-- Collapsed, the group still shows each card's status. -->
+          <span class="flex flex-wrap gap-1" x-show="collapsedRepos[g.name]">
+            <template x-for="w in g.windows" :key="w.key">
+              <span class="inline-block w-2 h-2 rounded-full" :class="'triage-' + w.triage"
+                    :title="w.name || w.first_input || ''"></span>
+            </template>
+          </span>
+        </button>
+        <div class="card-grid gap-4" x-show="!collapsedRepos[g.name]">
+          <template x-for="w in g.windows" :key="w.key">
+            <div class="bg-white rounded-xl shadow-sm border hover:shadow-md transition cursor-pointer relative"
+                 :class="{ 'ring-2 ring-red-400': needsYou(w), 'ring-2 ring-blue-400': expandedKey === w.key,
+                           'opacity-50': w.peer_stale }"
+                 @click="toggleExpand(w.key)">
+              <div class="p-4 pb-2">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
+                  <span class="font-semibold text-sm truncate" x-text="w.name || w.first_input || w.project_name"></span>
+                  <span class="text-[10px] text-white px-1.5 rounded-full shrink-0 font-medium"
+                        :class="platformClass(w.platform)"
+                        x-text="w.platform === 'codex' || w.platform === 'hmz' ? w.platform : 'cc'"></span>
+                  <span class="text-[10px] px-1.5 rounded-full text-white shrink-0" :class="'triage-' + w.triage"
+                        x-text="w.triage"></span>
+                  <span x-show="hosts.length > 1"
+                        class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
+                        :title="w.peer_stale ? 'this machine\'s board has not refreshed its cards lately' : 'runs on ' + w.host"
+                        x-text="w.host"></span>
+                </div>
+                <div class="text-xs text-gray-500 truncate" x-text="w.cwd"></div>
               </div>
-            </template>
-          </div>
-          <!-- The session's looping prompt. Unlike a shell or a Monitor it has
-               no process to count, so the card would otherwise show nothing at
-               all for a session re-running a prompt every half hour. -->
-          <div x-show="w.loop?.text" class="text-[10px] text-violet-800 bg-violet-50 rounded px-1.5 py-0.5 truncate"
-               :title="loopSourceHint(w.loop)">
-            <span class="font-medium" x-text="'🔁 ' + (w.loop?.cadence || '尚未排期')"></span>:
-            <span x-text="w.loop?.text"></span>
-          </div>
-          <!-- Skill tags -->
-          <div class="flex gap-1 flex-wrap" x-show="w.skills_used?.length || w.memory_ops?.length">
-            <template x-for="sk in (w.skills_used||[])" :key="sk">
-              <span class="bg-purple-50 text-purple-600 text-[10px] px-1.5 rounded" x-text="sk"></span>
-            </template>
-            <template x-for="m in (w.memory_ops||[])" :key="m.name+m.operation">
-              <span class="text-[10px] px-1.5 rounded"
-                    :class="memOpClass(m.operation)"
-                    x-text="(m.operation === 'read' ? '↓' : '↑') + m.name"></span>
-            </template>
-          </div>
-          <!-- Prompts queued for this session (📥 sent from dashboard · ⌨️ typed in TUI) -->
-          <div x-show="(w.queued||[]).length" class="space-y-0.5">
-            <div class="text-[10px] font-semibold text-indigo-700 uppercase tracking-wide">
-              Queued (<span x-text="(w.queued||[]).length"></span>)
-            </div>
-            <template x-for="(q, i) in (w.queued||[])" :key="i">
-              <div class="flex items-start gap-1 text-[10px] text-indigo-800 bg-indigo-50 rounded px-1.5 py-0.5">
-                <span class="shrink-0" :title="q.source === 'dashboard' ? 'sent from dashboard' : 'typed in terminal'"
-                      x-text="q.source === 'dashboard' ? '📥' : '⌨️'"></span>
-                <span class="truncate" x-text="q.text"></span>
+              <div class="px-4 pb-2 text-xs space-y-1">
+                <!-- The GPUs (host:index) this session's processes are on, from the
+                     GPU rows the snapshot carries (core/gpus.py attach). -->
+                <div x-show="w.gpus?.length" class="text-[10px] font-medium text-teal-800 bg-teal-50 rounded px-1.5 py-0.5 truncate"
+                     x-text="'GPU ' + (w.gpus || []).join(' ')"></div>
+                <div class="text-gray-600 truncate" x-show="w.current_task" x-text="w.current_task"></div>
+                <!-- Latest turn error (codex): the turn died with no reply, so without
+                     this line the card looks like the session simply never answered -->
+                <div class="text-red-600 bg-red-50 rounded px-1.5 py-0.5" x-show="w.last_error"
+                     :title="w.last_error" x-text="'⚠ ' + w.last_error"></div>
+                <div class="text-gray-500 italic" x-text="cardText(w, w.triage_reason)"></div>
+                <!-- What an hmz run has spent — its bill, the tokens its agents wrote,
+                     how long it has run — against the budget it runs under, worded as
+                     hmz's own status bar and budget menu word them. The tooltip has
+                     the tokens by kind and the models they went on. -->
+                <div x-show="w.spend_label || w.budget_label" class="text-[10px] rounded px-1.5 py-0.5 truncate"
+                     :class="w.over_budget ? 'text-amber-800 bg-amber-50' : 'text-violet-800 bg-violet-50'"
+                     :title="w.spend_title">
+                  <span class="font-medium" x-show="w.spend_label" x-text="'💸 ' + cardText(w, w.spend_label)"></span>
+                  <span x-show="w.budget_label" :class="w.over_budget ? 'text-amber-600' : 'text-violet-500'"
+                        x-text="(w.spend_label ? ' · ' : '') + 'budget ' + w.budget_label"></span>
+                </div>
+                <!-- Background shells / tasks -->
+                <div x-show="w.shell_proc_count > 0 || w.background_tasks?.length" class="space-y-0.5">
+                  <div class="flex items-center gap-1 flex-wrap">
+                    <span x-show="w.shell_proc_count > 0"
+                          class="text-[10px] font-medium text-amber-800 bg-amber-100 rounded px-1.5 py-0.5"
+                          x-text="'🐚 ' + w.shell_proc_count + ' shell'"></span>
+                    <span x-show="(w.background_tasks||[]).some(t => t.type === 'monitor')"
+                          class="text-[10px] font-medium text-amber-800 bg-amber-100 rounded px-1.5 py-0.5"
+                          x-text="'👁 ' + (w.background_tasks||[]).filter(t => t.type === 'monitor').length + ' monitor'"></span>
+                  </div>
+                  <template x-for="(bt, i) in (w.background_tasks||[])" :key="i">
+                    <div class="text-[10px] rounded px-1.5 py-0.5 truncate"
+                         :class="bt.state === 'undelivered' ? 'text-red-700 bg-red-50' : 'text-amber-700 bg-amber-50'">
+                      <span class="font-medium"
+                            x-text="{monitor: 'Monitor', agent: 'Agent', task: '任务'}[bt.type] || 'Bash bg'"></span>:
+                      <span x-text="bt.description || bt.command"></span>
+                      <span x-show="bt.state === 'undelivered'" class="font-medium">— 已完成，通知没被取走</span>
+                    </div>
+                  </template>
+                </div>
+                <!-- The session's looping prompt. Unlike a shell or a Monitor it has
+                     no process to count, so the card would otherwise show nothing at
+                     all for a session re-running a prompt every half hour. -->
+                <div x-show="w.loop?.text" class="text-[10px] text-violet-800 bg-violet-50 rounded px-1.5 py-0.5 truncate"
+                     :title="loopSourceHint(w.loop)">
+                  <span class="font-medium" x-text="'🔁 ' + (w.loop?.cadence || '尚未排期')"></span>:
+                  <span x-text="w.loop?.text"></span>
+                </div>
+                <!-- Skill tags -->
+                <div class="flex gap-1 flex-wrap" x-show="w.skills_used?.length || w.memory_ops?.length">
+                  <template x-for="sk in (w.skills_used||[])" :key="sk">
+                    <span class="bg-purple-50 text-purple-600 text-[10px] px-1.5 rounded" x-text="sk"></span>
+                  </template>
+                  <template x-for="m in (w.memory_ops||[])" :key="m.name+m.operation">
+                    <span class="text-[10px] px-1.5 rounded"
+                          :class="memOpClass(m.operation)"
+                          x-text="(m.operation === 'read' ? '↓' : '↑') + m.name"></span>
+                  </template>
+                </div>
+                <!-- Prompts queued for this session (📥 sent from dashboard · ⌨️ typed in TUI) -->
+                <div x-show="(w.queued||[]).length" class="space-y-0.5">
+                  <div class="text-[10px] font-semibold text-indigo-700 uppercase tracking-wide">
+                    Queued (<span x-text="(w.queued||[]).length"></span>)
+                  </div>
+                  <template x-for="(q, i) in (w.queued||[])" :key="i">
+                    <div class="flex items-start gap-1 text-[10px] text-indigo-800 bg-indigo-50 rounded px-1.5 py-0.5">
+                      <span class="shrink-0" :title="q.source === 'dashboard' ? 'sent from dashboard' : 'typed in terminal'"
+                            x-text="q.source === 'dashboard' ? '📥' : '⌨️'"></span>
+                      <span class="truncate" x-text="q.text"></span>
+                    </div>
+                  </template>
+                </div>
+                <!-- you-should-know suggestion — scraped from above the input box while it is up. -->
+                <div x-show="w.tip" class="text-[10px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5"
+                     style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"
+                     :title="w.tip" x-text="'✦ ' + (w.tip || '')"></div>
+                <!-- Latest /btw aside — scraped from the ephemeral overlay (never in the
+                     transcript), latched to disk, so it survives the overlay closing. -->
+                <!-- !dismissed guard: a snapshot built just before a dismiss can still
+                     carry the aside (flagged dismissed) for one 2s watcher tick. -->
+                <div x-show="w.btw && !w.btw.dismissed" class="space-y-0.5">
+                  <div class="flex items-center justify-between">
+                    <div class="text-[10px] font-semibold text-teal-700 uppercase tracking-wide">💬 /btw</div>
+                    <!-- Dismiss is card-state only: the aside stays in the timeline
+                         (that's history). A pending aside has no archived entry (no
+                         id) yet, so it can't be dismissed. -->
+                    <button x-show="w.btw?.id" @click.stop="dismissBtw(w)"
+                            class="text-sm leading-none text-teal-500 hover:text-teal-800 hover:bg-teal-100 rounded px-2 py-1 -my-1"
+                            title="Dismiss from card (kept in timeline)">✕</button>
+                  </div>
+                  <div class="text-[10px] text-teal-800 bg-teal-50 rounded px-1.5 py-0.5">
+                    <div class="font-medium truncate" x-show="w.btw?.question" x-text="w.btw?.question"></div>
+                    <!-- While the aside is still generating there is nothing archived
+                         yet; show a live state instead of nothing so /btw never looks
+                         like it did nothing. -->
+                    <div x-show="w.btw?.pending" class="italic text-teal-600">✽ answering…</div>
+                    <div x-show="!w.btw?.pending">
+                      <div class="whitespace-pre-line"
+                           :style="btwExpanded[btwKey(w)] ? '' : 'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;'"
+                           x-text="w.btw?.answer"></div>
+                      <button x-show="btwIsLong(w)" @click.stop="btwExpanded[btwKey(w)] = !btwExpanded[btwKey(w)]"
+                              class="text-teal-600 hover:text-teal-800 underline"
+                              x-text="btwExpanded[btwKey(w)] ? 'less ▴' : 'more ▾'"></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="text-gray-400">
+                  <span x-text="formatIdle(liveSeconds(w.idle_seconds))"></span> ·
+                  pid <span x-text="w.pid"></span>
+                </div>
               </div>
-            </template>
-          </div>
-          <!-- you-should-know suggestion — scraped from above the input box while it is up. -->
-          <div x-show="w.tip" class="text-[10px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5"
-               style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"
-               :title="w.tip" x-text="'✦ ' + (w.tip || '')"></div>
-          <!-- Latest /btw aside — scraped from the ephemeral overlay (never in the
-               transcript), latched to disk, so it survives the overlay closing. -->
-          <!-- !dismissed guard: a snapshot built just before a dismiss can still
-               carry the aside (flagged dismissed) for one 2s watcher tick. -->
-          <div x-show="w.btw && !w.btw.dismissed" class="space-y-0.5">
-            <div class="flex items-center justify-between">
-              <div class="text-[10px] font-semibold text-teal-700 uppercase tracking-wide">💬 /btw</div>
-              <!-- Dismiss is card-state only: the aside stays in the timeline
-                   (that's history). A pending aside has no archived entry (no
-                   id) yet, so it can't be dismissed. -->
-              <button x-show="w.btw?.id" @click.stop="dismissBtw(w)"
-                      class="text-sm leading-none text-teal-500 hover:text-teal-800 hover:bg-teal-100 rounded px-2 py-1 -my-1"
-                      title="Dismiss from card (kept in timeline)">✕</button>
-            </div>
-            <div class="text-[10px] text-teal-800 bg-teal-50 rounded px-1.5 py-0.5">
-              <div class="font-medium truncate" x-show="w.btw?.question" x-text="w.btw?.question"></div>
-              <!-- While the aside is still generating there is nothing archived
-                   yet; show a live state instead of nothing so /btw never looks
-                   like it did nothing. -->
-              <div x-show="w.btw?.pending" class="italic text-teal-600">✽ answering…</div>
-              <div x-show="!w.btw?.pending">
-                <div class="whitespace-pre-line"
-                     :style="btwExpanded[btwKey(w)] ? '' : 'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;'"
-                     x-text="w.btw?.answer"></div>
-                <button x-show="btwIsLong(w)" @click.stop="btwExpanded[btwKey(w)] = !btwExpanded[btwKey(w)]"
-                        class="text-teal-600 hover:text-teal-800 underline"
-                        x-text="btwExpanded[btwKey(w)] ? 'less ▴' : 'more ▾'"></button>
+              <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
+                <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
+                <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
+                <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
+                     x-show="w.triage === 'waiting_perm' && tmuxAvailable">
+                  <!-- A startup gate (GATES) is a dialog whose options carry no
+                       numbers, so it gets its own question and its own button text:
+                       the timeline can't render it as a menu, and "Quick Approve (1)"
+                       would promise a keypress that does nothing there. -->
+                  <span class="text-xs text-red-700 font-medium shrink-0"
+                        x-text="GATES[w.waiting_for]?.ask || '⏳ Waiting for your input'"></span>
+                  <button @click="toggleExpand(w.key)" x-show="!GATES[w.waiting_for]"
+                          class="text-xs border border-red-300 text-red-700 px-2 py-1 rounded hover:bg-red-100 transition">
+                    Open & respond ↓</button>
+                  <button @click="respondPermission(w.key, 'approve')" :disabled="!!permSending[w.key]"
+                          class="text-xs border border-emerald-300 text-emerald-700 px-2 py-1 rounded hover:bg-emerald-50 transition disabled:opacity-50"
+                          :title="GATES[w.waiting_for]
+                                  ? 'Moves the dialog\'s cursor onto its Yes option and confirms it'
+                                  : 'Sends key 1 (Yes / first option)'"
+                          x-text="GATES[w.waiting_for]?.yes || 'Quick Approve (1)'"></button>
+                </div>
+                <!-- Send a single prompt into this session's tmux pane (hidden when tmux unavailable) -->
+                <div class="flex items-end gap-2 w-full mt-1" x-show="tmuxAvailable">
+                  <textarea x-model="promptDrafts[w.key]" rows="3"
+                         placeholder="Send a prompt…  (Shift+Enter to send · Enter for newline)"
+                         @keydown.enter.shift.prevent="sendPrompt(w.key)"
+                         :disabled="!!promptSending[w.key]"
+                         class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
+                  <button @click="sendPrompt(w.key)" :disabled="!!promptSending[w.key]"
+                          class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
+                    <span x-text="promptSending[w.key] ? 'Sending…' : 'Send'"></span></button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="text-gray-400">
-            <span x-text="formatIdle(liveSeconds(w.idle_seconds))"></span> ·
-            pid <span x-text="w.pid"></span>
-          </div>
+          </template>
         </div>
-        <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
-          <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
-          <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
-          <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
-               x-show="w.triage === 'waiting_perm' && tmuxAvailable">
-            <!-- A startup gate (GATES) is a dialog whose options carry no
-                 numbers, so it gets its own question and its own button text:
-                 the timeline can't render it as a menu, and "Quick Approve (1)"
-                 would promise a keypress that does nothing there. -->
-            <span class="text-xs text-red-700 font-medium shrink-0"
-                  x-text="GATES[w.waiting_for]?.ask || '⏳ Waiting for your input'"></span>
-            <button @click="toggleExpand(w.key)" x-show="!GATES[w.waiting_for]"
-                    class="text-xs border border-red-300 text-red-700 px-2 py-1 rounded hover:bg-red-100 transition">
-              Open & respond ↓</button>
-            <button @click="respondPermission(w.key, 'approve')" :disabled="!!permSending[w.key]"
-                    class="text-xs border border-emerald-300 text-emerald-700 px-2 py-1 rounded hover:bg-emerald-50 transition disabled:opacity-50"
-                    :title="GATES[w.waiting_for]
-                            ? 'Moves the dialog\'s cursor onto its Yes option and confirms it'
-                            : 'Sends key 1 (Yes / first option)'"
-                    x-text="GATES[w.waiting_for]?.yes || 'Quick Approve (1)'"></button>
-          </div>
-          <!-- Send a single prompt into this session's tmux pane (hidden when tmux unavailable) -->
-          <div class="flex items-end gap-2 w-full mt-1" x-show="tmuxAvailable">
-            <textarea x-model="promptDrafts[w.key]" rows="3"
-                   placeholder="Send a prompt…  (Shift+Enter to send · Enter for newline)"
-                   @keydown.enter.shift.prevent="sendPrompt(w.key)"
-                   :disabled="!!promptSending[w.key]"
-                   class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
-            <button @click="sendPrompt(w.key)" :disabled="!!promptSending[w.key]"
-                    class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
-              <span x-text="promptSending[w.key] ? 'Sending…' : 'Send'"></span></button>
-          </div>
-        </div>
-      </div>
+      </section>
     </template>
   </div>
 
   <!-- ===== Timeline panel ===== -->
   <div x-ref="timelinePanel"
-       x-show="(expandedKey !== null && timelineData) || (expandedHistoryId && timelineData)"
+       x-show="timelineOpen"
        @copy="copyAsPlainText($event)"
-       class="mt-6 bg-white rounded-xl shadow border p-5" x-transition>
+       class="split-detail mt-6 bg-white rounded-xl shadow border p-5">
     <!-- Sticks below the PENDING bar so its buttons stay in reach while scrolling the timeline. -->
-    <div class="sticky z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between"
-         :style="'top:' + pendingBarH + 'px'">
+    <div class="split-head sticky top-[var(--pbh)] z-40 bg-white -mx-5 px-5 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
       <h2 class="font-semibold flex items-center gap-2">
         <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
         <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
@@ -882,7 +913,7 @@
     <!-- Why the list below is empty, when the backend knows (an hmz with no run yet). -->
     <div x-show="timelineData?.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600"
          x-text="timelineData?.note || ''"></div>
-    <div class="space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList">
+    <div class="split-fill space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList">
       <!-- Only the newest `timelineWindow` events are rendered; older ones load
            on demand so a 1000-event session doesn't re-render in full on every poll. -->
       <div class="text-center pb-1" x-show="hiddenEventCount > 0">
@@ -1036,6 +1067,7 @@
     </div>
   </div>
 
+  <div>
   <!-- ===== History section ===== -->
   <div class="mt-8 bg-white rounded-xl shadow-sm border">
     <div class="px-5 py-3 border-b flex items-center justify-between">
@@ -1109,7 +1141,7 @@
             x-text="hiddenWindows.length"></span>
       <span class="text-xs font-normal text-gray-400">internal <code>.slock</code> agent sub-sessions</span>
     </h2>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+    <div class="card-grid gap-3">
       <template x-for="w in hiddenWindows" :key="w.key">
         <div class="bg-white rounded-xl shadow-sm border hover:shadow-md transition cursor-pointer relative"
              :class="{ 'ring-2 ring-blue-400': expandedKey === w.key }"
@@ -1134,6 +1166,8 @@
         </div>
       </template>
     </div>
+  </div>
+  </div>
   </div>
 </main>
 
@@ -1334,7 +1368,14 @@ function fleet() {
     // new aside on the same card starts collapsed again.
     btwExpanded: {},
     assistantFontPx: Number(localStorage.getItem('assistantFontPx')) || 14,
+    collapsedRepos: JSON.parse(localStorage.getItem('collapsedRepos') || '{}'),
     pendingBarH: 0,
+
+    toggleRepo(name) {
+      if (this.collapsedRepos[name]) delete this.collapsedRepos[name];
+      else this.collapsedRepos[name] = true;
+      localStorage.setItem('collapsedRepos', JSON.stringify(this.collapsedRepos));
+    },
 
     setAssistantFont(delta) {
       this.assistantFontPx = Math.min(28, Math.max(10, this.assistantFontPx + delta));
@@ -1467,6 +1508,16 @@ function fleet() {
         ? base.filter(w => this.statusFilter === 'waiting_perm' ? needsYou(w) : w.triage === this.statusFilter)
         : base;
       return list.slice().sort(byStartedAt);
+    },
+    // Cards grouped by repo (project_name, the cwd's last component), repos A→Z.
+    get repoGroups() {
+      const groups = {};
+      for (const w of this.filteredWindows) (groups[w.project_name] ||= []).push(w);
+      return Object.keys(groups).sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ name, windows: groups[name] }));
+    },
+    get timelineOpen() {
+      return !!this.timelineData && (this.expandedKey !== null || !!this.expandedHistoryId);
     },
     // Internal `.slock` agent sub-sessions — rendered at the very bottom of the
     // page, separated from real user windows.
@@ -2140,7 +2191,7 @@ function fleet() {
     // Bring the freshly loaded panel into view, scrolled to its newest event.
     _revealTimeline() {
       this.$nextTick(() => {
-        this.$refs.timelinePanel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        this.$refs.timelinePanel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         const el = this.$refs.eventsList; if (el) el.scrollTop = el.scrollHeight;
       });
     },
