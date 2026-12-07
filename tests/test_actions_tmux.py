@@ -590,6 +590,21 @@ class SendPromptBlockerTests(unittest.TestCase):
         self.assertNotIn("never landed", r["error"])
 
 
+    def test_unconfirmed_submit_is_not_turned_into_a_resend(self):
+        # The Enter waits in a CLI that stopped reading: the prompt goes through
+        # when it wakes, so the outcome must not ask for a resend, whatever is
+        # on screen by then.
+        unconfirmed = {"ok": False, "reason": "unconfirmed",
+                       "error": actions.tmux._UNCONFIRMED_ERROR}
+        with _pane() as p:
+            p.capture_pane.side_effect = lambda *a, **k: {
+                "ok": True,
+                "text": self._MODEL_DIALOG if p.send_text.called else _LIVE_TEXT}
+            p.send_text.return_value = unconfirmed
+            r = actions.send_prompt(p.card, "hello")
+        self.assertEqual(r, unconfirmed)
+
+
 class SendFailureDiagnosisTests(unittest.TestCase):
     """A landed-verify failure with no classifiable blocker must still say what
     the pane looked like — a booting TUI, a busy pane dropping keystrokes, and
