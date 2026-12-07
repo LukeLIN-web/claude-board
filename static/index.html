@@ -22,14 +22,14 @@
   .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(18rem, 100%), 25% - 1rem), 1fr)); }
   /* A timeline open on a wide screen: cards and history on the left, the timeline pinned on the right. */
   @media (min-width: 1024px) {
-    .split { display: grid; grid-template-columns: clamp(20rem, 30%, 28rem) 1fr;
+    .split { display: grid; grid-template-columns: clamp(20rem, 40%, 48rem) 1fr;
              grid-template-rows: auto 1fr; column-gap: 1rem; align-items: start; }
     .split > .split-detail { grid-column: 2; grid-row: 1 / span 2; margin-top: 0;
              position: sticky; top: calc(var(--pbh) + 1rem); height: calc(100vh - var(--pbh) - 2rem);
              display: flex; flex-direction: column; overflow-y: auto; }
     .split .split-head { top: 0; }
     .split .split-hide { display: none; }
-    .split .card-grid { gap: .5rem; }
+    .split .card-grid { gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
     .split .split-fill { flex: 1; min-height: 12rem; max-height: none; }
   }
 </style>
@@ -512,7 +512,7 @@
               <div class="p-4 pb-2">
                 <div class="flex items-center gap-2 mb-1">
                   <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
-                  <span class="font-semibold text-sm truncate" x-text="cardTitle(w)"></span>
+                  <span class="font-semibold text-sm truncate" x-text="groupTitle(w)" :title="cardTitle(w)"></span>
                   <span class="text-[10px] text-white px-1.5 rounded-full shrink-0 font-medium"
                         :class="platformClass(w.platform)"
                         x-text="w.platform === 'codex' || w.platform === 'hmz' ? w.platform : 'cc'"></span>
@@ -1521,6 +1521,11 @@ function fleet() {
     },
     cardTitle(w) {
       return w.name || w.first_input || w.project_name;
+    },
+    // Under its repo's group header a card drops the repo name its title starts with.
+    groupTitle(w) {
+      const t = this.cardTitle(w), p = w.project_name + '-';
+      return t.startsWith(p) && t.length > p.length ? t.slice(p.length) : t;
     },
     get timelineOpen() {
       return !!this.timelineData && (this.expandedKey !== null || !!this.expandedHistoryId);
