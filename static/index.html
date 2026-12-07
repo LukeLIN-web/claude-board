@@ -28,6 +28,8 @@
              position: sticky; top: calc(var(--pbh) + 1rem); height: calc(100vh - var(--pbh) - 2rem);
              display: flex; flex-direction: column; overflow-y: auto; }
     .split .split-head { top: 0; }
+    .split .split-hide { display: none; }
+    .split .card-grid { gap: .5rem; }
     .split .split-fill { flex: 1; min-height: 12rem; max-height: none; }
   }
 </style>
@@ -497,7 +499,7 @@
           <span class="flex flex-wrap gap-1" x-show="collapsedRepos[g.name]">
             <template x-for="w in g.windows" :key="w.key">
               <span class="inline-block w-2 h-2 rounded-full" :class="'triage-' + w.triage"
-                    :title="w.name || w.first_input || ''"></span>
+                    :title="cardTitle(w)"></span>
             </template>
           </span>
         </button>
@@ -510,7 +512,7 @@
               <div class="p-4 pb-2">
                 <div class="flex items-center gap-2 mb-1">
                   <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
-                  <span class="font-semibold text-sm truncate" x-text="w.name || w.first_input || w.project_name"></span>
+                  <span class="font-semibold text-sm truncate" x-text="cardTitle(w)"></span>
                   <span class="text-[10px] text-white px-1.5 rounded-full shrink-0 font-medium"
                         :class="platformClass(w.platform)"
                         x-text="w.platform === 'codex' || w.platform === 'hmz' ? w.platform : 'cc'"></span>
@@ -637,7 +639,8 @@
                 </div>
               </div>
               <div class="px-4 pb-3 pt-1 flex gap-2 flex-wrap" @click.stop>
-                <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
+                <!-- split-hide: beside an open timeline, whose header has the same actions and prompt box. -->
+                <div class="contents split-hide" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
                 <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
                 <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
                      x-show="w.triage === 'waiting_perm' && tmuxAvailable">
@@ -658,7 +661,7 @@
                           x-text="GATES[w.waiting_for]?.yes || 'Quick Approve (1)'"></button>
                 </div>
                 <!-- Send a single prompt into this session's tmux pane (hidden when tmux unavailable) -->
-                <div class="flex items-end gap-2 w-full mt-1" x-show="tmuxAvailable">
+                <div class="split-hide flex items-end gap-2 w-full mt-1" x-show="tmuxAvailable">
                   <textarea x-model="promptDrafts[w.key]" rows="3"
                          placeholder="Send a prompt…  (Shift+Enter to send · Enter for newline)"
                          @keydown.enter.shift.prevent="sendPrompt(w.key)"
@@ -1150,7 +1153,7 @@
             <div class="flex items-center gap-2 mb-1">
               <span class="inline-block w-2.5 h-2.5 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
               <span class="font-medium text-xs truncate text-gray-600"
-                    x-text="w.name || w.first_input || w.project_name"></span>
+                    x-text="cardTitle(w)"></span>
               <span class="text-[9px] px-1.5 rounded-full text-white shrink-0" :class="'triage-' + w.triage"
                     x-text="w.triage"></span>
             </div>
@@ -1516,6 +1519,9 @@ function fleet() {
       return Object.keys(groups).sort((a, b) => a.localeCompare(b))
         .map((name) => ({ name, windows: groups[name] }));
     },
+    cardTitle(w) {
+      return w.name || w.first_input || w.project_name;
+    },
     get timelineOpen() {
       return !!this.timelineData && (this.expandedKey !== null || !!this.expandedHistoryId);
     },
@@ -1879,7 +1885,7 @@ function fleet() {
     gpuLabel(p) {
       if (p.card) {
         const w = this.windows.find(x => x.key === p.card);
-        return w ? (w.name || w.first_input || w.project_name) : p.card;
+        return w ? this.cardTitle(w) : p.card;
       }
       if (p.pid == null) return 'another container';
       const argv = p.cmd.split(' <- ').pop().split(/\s+/);
