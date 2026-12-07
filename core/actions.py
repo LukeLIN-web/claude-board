@@ -1279,6 +1279,8 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
     # describe the pane shape (no marker / foreign text / empty composer): the
     # bare generic covered every one of these and made them indistinguishable.
     if not res.get("ok"):
+        if res.get("reason") == "unconfirmed":
+            return res  # not to be resent, which every message below asks for
         cap = tmux.capture_pane(pane)
         if cap.get("ok"):
             b = _diagnose_blocker(cap["text"])

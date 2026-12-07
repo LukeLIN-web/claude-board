@@ -1201,6 +1201,18 @@ class OutOfStepScreenTests(unittest.TestCase):
         self.assertEqual(pane.submitted, [self.TEXT])
         self.assertEqual(pane.enters, 1)
 
+    def test_a_cli_that_stops_reading_after_enter_is_sent_no_more_enters(self):
+        # The Enter waits in the pty past the read check. Pressed again, every
+        # Enter queued behind it, and the send reported "unsent" a prompt the
+        # first Enter submitted when the CLI woke.
+        pane = _OutOfStepPane(enter_lag=60.0)
+        r = pane.send(self.TEXT)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["reason"], "unconfirmed")
+        self.assertEqual(pane.enters, 1)
+        pane.wake()
+        self.assertEqual(pane.submitted, [self.TEXT])
+
     def test_a_cli_stalled_past_every_check_is_left_nothing_to_wake_to(self):
         pane = _OutOfStepPane(stalled_for=60.0)
         self.assertFalse(pane.send(self.TEXT)["ok"])
@@ -1230,8 +1242,8 @@ class PtyUnreadTests(unittest.TestCase):
         os.read(slave, 3)
         self.assertEqual(tmux._pty_unread(path), 0)
 
-    def test_a_terminal_that_cannot_be_opened_counts_as_read(self):
-        self.assertEqual(tmux._pty_unread("/nonexistent/tty"), 0)
+    def test_a_terminal_that_cannot_be_opened_is_not_read(self):
+        self.assertIsNone(tmux._pty_unread("/nonexistent/tty"))
 
 
 class ResyncSizeTests(unittest.TestCase):

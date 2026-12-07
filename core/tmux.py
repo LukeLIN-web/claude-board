@@ -619,6 +619,12 @@ _CODEX_ENTER_SETTLE_MAX = 3.0
 _SUBMIT_VERIFY_RETRIES = 3
 _SUBMIT_VERIFY_WAIT = 0.4
 
+# What a send reports when the CLI stopped reading after the submit Enter: the
+# Enter waits in the pty, so the prompt goes through whenever the CLI wakes.
+_UNCONFIRMED_ERROR = ("Enter sent, but the CLI has stopped reading its input — the "
+                      "prompt goes through when it wakes. Check the session before "
+                      "resending, or it runs twice.")
+
 # Before the submit Enter, confirm the literal text actually reached the
 # composer. A busy pane mid-re-render can drop the injected keystrokes outright,
 # so a following Enter would submit an empty line and the prompt would vanish
@@ -956,9 +962,9 @@ def _resync_size(pane: str) -> None:
         pass
 
 
-def _pty_unread(tty: str) -> int:
-    """Bytes typed at terminal `tty` that its program has not read yet. Linux-
-    only and best-effort: 0 when the queue can't be read."""
+def _pty_unread(tty: str) -> Optional[int]:
+    """Bytes typed at terminal `tty` that its program has not read yet; None
+    when the queue can't be read. Linux-only."""
     try:
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -968,7 +974,7 @@ def _pty_unread(tty: str) -> int:
         finally:
             os.close(fd)
     except OSError:
-        return 0
+        return None
 
 
 def _cli_read_all(pane: str) -> bool:
@@ -976,11 +982,16 @@ def _cli_read_all(pane: str) -> bool:
     still hasn't after _CLI_READ_POLLS.
 
     The screen says nothing about keys the CLI has not read: until then an
-    empty composer means only that it is behind. A pane whose terminal can't be
-    resolved counts as read, leaving the caller's own wait to cover it."""
+    empty composer means only that it is behind. A pane whose queue can't be
+    read counts as read, leaving the caller's own wait to cover it — and says
+    so in the send-debug log, since the send then went without this check."""
     tty = _display(pane, "#{pane_tty}")
     for _ in range(_CLI_READ_POLLS):
-        if not tty or not _pty_unread(tty):
+        unread = _pty_unread(tty) if tty else None
+        if unread is None:
+            _send_debug(f"read-check pane={pane} tty={tty!r} queue unreadable, not checked")
+            return True
+        if not unread:
             return True
         time.sleep(_CLI_READ_POLL)
     return False
@@ -1097,7 +1108,9 @@ def send_text(
     under-tuned settle (Codex) can't silently strand a prompt — and so can't
     Claude's slash popup, which even after the settle can consume the Enter
     selecting the highlighted completion, leaving the command (e.g. "/clear") in
-    the composer unsubmitted; the resent Enter then submits it for real.
+    the composer unsubmitted; the resent Enter then submits it for real. An
+    Enter is resent only once the CLI has read the one before it; a CLI that
+    stops reading ends the send as "unconfirmed", with nothing more queued.
     """
     if verify_landed:
         if not _send_until_landed(pane, text, marker):
@@ -1115,18 +1128,22 @@ def send_text(
     enter = send_keys(pane, "Enter")
     if not enter["ok"]:
         return enter
-    for _ in range(_SUBMIT_VERIFY_RETRIES):
-        _cli_read_all(pane)  # a composer the Enter hasn't reached proves nothing
+    for resends in range(_SUBMIT_VERIFY_RETRIES + 1):
+        # A composer the Enter hasn't reached proves nothing, and another Enter
+        # would only queue behind it: when the CLI wakes, the first submits the
+        # prompt and a send reported unsent has gone through after all.
+        if not _cli_read_all(pane):
+            _send_debug(f"submit pane={pane} CLI is not reading after {resends + 1} Enter(s)")
+            return {"ok": False, "error": _UNCONFIRMED_ERROR, "reason": "unconfirmed"}
         time.sleep(_SUBMIT_VERIFY_WAIT)
         if not _composer_has_tail(pane, text, marker):
+            return {"ok": True}
+        if resends == _SUBMIT_VERIFY_RETRIES:
             break
         resent = send_keys(pane, "Enter")
         if not resent["ok"]:
             return resent
-    else:
-        if _composer_has_tail(pane, text, marker):
-            return {"ok": False, "error": "prompt still unsent after retries"}
-    return {"ok": True}
+    return {"ok": False, "error": "prompt still unsent after retries"}
 
 
 # A bracketed paste lands in hmz's composer in ~0.06s whatever its length. The
