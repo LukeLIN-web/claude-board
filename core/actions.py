@@ -559,25 +559,21 @@ _MENU_OPT_RE = re.compile(r"^[\s ❯>*]*(\d+)\.[\s ]+(.*\S)\s*$")
 # Group 1 = the marker char (empty/space ⇒ unchecked), group 2 = the real label.
 _CHECKBOX_RE = re.compile(r"^\[([^\]]?)\]\s+(.*\S)\s*$")
 
-# Tab/checkbox markers that head an AskUserQuestion picker: ☐ = an unanswered
-# question tab, ☒ = an answered one. Either anchors the *current* question.
-_HEADER_MARKS = ("☐", "☒")
+# The line heading an AskUserQuestion picker, which anchors the *current*
+# question: its tab strip ("←  ☐ Colors  ✔ Submit  →", ☐/☒ = unanswered/answered)
+# or, since 2.1.33x, "Ask · Colors" for one question and "Ask  Size ✔   Pets
+# Submit" for several.
+_PICKER_HEADER_RE = re.compile(r"[☐☒]|^\s*Ask(?: · |\s{2,})\S")
 
-
-def _is_tabbar(line: str) -> bool:
-    """True for a picker's tab strip, e.g. '←  ☐ Colors  ✔ Submit  →'.
-
-    Recognized by the '✔ Submit' tab beside a navigation arrow; kept out of the
-    parsed prompt (it's chrome, not question text). The submit-review screen's
-    'Ready to submit your answers?' has no arrow or ✔, so it is never stripped.
-    """
-    return "Submit" in line and "✔" in line and ("←" in line or "→" in line)
+# The row under a multiSelect picker's options that moves on: "Submit" (the last
+# question) or "Next".
+_ACTION_ROW_RE = re.compile(r"^[\s❯]*(?:Submit|Next)\s*$")
 
 
 # What marks a live answerable menu, as (parse mode, phrases that must all be
 # present), in the order parse_pane_menu prefers them when several are found.
 _MENU_MARKERS = (
-    ("question", ("to select", "navigate")),       # AskUserQuestion picker footer
+    ("question", ("↑/↓ to navigate",)),           # AskUserQuestion picker footer
     ("permission", ("Do you want to proceed",)),
     ("review", ("Ready to submit your answers",)),  # multiSelect review screen (no footer)
     # Startup "resume from summary vs full" picker — a different footer than
@@ -646,9 +642,10 @@ def parse_pane_menu(text: str) -> Optional[dict]:
     {kind, prompt, options:[{num, label[, checked]}], multi}.
 
     For a multiSelect picker `multi` is True and each option carries a `checked`
-    bool. There the digit key TOGGLES an option and Enter does NOT submit — Tab
-    advances to the footer-less "Ready to submit your answers?" review screen,
-    which this also parses (as a plain picker: "1. Submit answers / 2. Cancel").
+    bool. There a digit or Enter TOGGLES an option; Tab moves on — to the next
+    question or the "Submit answers / Cancel" review (which parses as a plain
+    picker), or, on a lone question since 2.1.33x, to its Submit row, where
+    Enter submits.
     """
     if not text:
         return None
@@ -667,10 +664,8 @@ def parse_pane_menu(text: str) -> Optional[dict]:
     if mode == "question":
         # Anchor to the current question: the last tab header above the footer,
         # so older pickers' options sitting in scrollback aren't merged in.
-        header_idx = None
-        for i in range(idx):
-            if any(mk in lines[i] for mk in _HEADER_MARKS):
-                header_idx = i
+        header_idx = max((i for i in range(idx) if _PICKER_HEADER_RE.search(lines[i])),
+                         default=None)
         lo = (header_idx + 1) if header_idx is not None else 0
         hi = idx
     elif mode == "permission":
@@ -726,7 +721,7 @@ def parse_pane_menu(text: str) -> Optional[dict]:
         parts = []
         for i in range(run_idx[k] + 1, d_hi):
             ln = lines[i]
-            if _MENU_OPT_RE.match(ln) or _is_tabbar(ln) or _is_menu_hint(ln):
+            if _MENU_OPT_RE.match(ln) or _ACTION_ROW_RE.match(ln) or _is_menu_hint(ln):
                 continue
             t = ln.replace("\xa0", " ").strip()
             if _meaningful(t):
@@ -751,15 +746,12 @@ def parse_pane_menu(text: str) -> Optional[dict]:
     if mode == "permission":
         prompt = lines[idx].replace("\xa0", " ").strip()
     else:
-        start = header_idx if header_idx is not None else 0
+        # A question picker's header line is its tab strip, not question text.
+        start = lo if mode == "question" else (header_idx or 0)
         parts = []
         for i2 in range(start, first_opt_line):
-            if _is_tabbar(lines[i2]):
-                continue  # drop the "✔ Submit" tab strip from the question text
-            t = lines[i2].replace("\xa0", " ").strip()
-            for mk in _HEADER_MARKS:
-                t = t.replace(mk, " ")
-            t = t.strip()
+            # A long question is drawn with a "│" bar down its left edge.
+            t = lines[i2].replace("\xa0", " ").strip().lstrip("│").strip()
             if _meaningful(t):
                 parts.append(t)
         prompt = " ".join(parts).strip()
