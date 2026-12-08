@@ -175,6 +175,24 @@ class PrivateServerTests(unittest.TestCase):
         self.assertEqual(other, [outside])
 
 
+class ReadLimitsTests(unittest.TestCase):
+    def read(self, settled: str | None, shown: str) -> dict:
+        with mock.patch.object(usage, "_open_panel", return_value=True), \
+             mock.patch.object(usage.actions, "_wait_pane", return_value=settled), \
+             mock.patch.object(usage.tmux, "capture_pane", return_value={"text": shown}):
+            return usage._read_limits("%0")
+
+    def test_the_fresh_paint_is_read(self):
+        panel = _fixture("usage_panel.txt")
+        self.assertEqual(self.read(panel, panel), {"ok": True, "limits": usage.parse_limits(panel)})
+
+    def test_a_panel_still_refreshing_reads_as_none(self):
+        # its cached paint can lack a row, and a missing row reads as room to spare
+        got = self.read(None, _fixture("usage_panel_refreshing.txt"))
+        self.assertFalse(got["ok"])
+        self.assertIn("still refreshing", got["error"])
+
+
 class ReadUsageTests(unittest.TestCase):
     def setUp(self):
         usage._last.clear()

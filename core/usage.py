@@ -43,8 +43,10 @@ _START_WAIT = 30.0   # a cold start with MCP servers to connect can be slow
 _PANEL_WAIT = 8.0
 # The panel first paints the last numbers Claude cached, with "Refreshing…"
 # under them, then repaints with fresh ones — and the cached paint can lack a
-# row (a model's weekly limit) the fresh one has.
-_USAGE_WAIT = 15.0
+# row (a model's weekly limit) the fresh one has: read off it, an account at
+# Fable 100% showed no Fable row and was taken for one with Fable to spare.
+# So only the fresh paint is read; one still refreshing this long reads as none.
+_USAGE_WAIT = 60.0
 _POLL = 0.2
 
 _MARKER = tmux.composer_marker("claude")
@@ -177,14 +179,14 @@ def _read_limits(pane: str) -> dict:
     text = actions._wait_pane(pane, usage_settled, _USAGE_WAIT, _POLL)
     if text is None:
         text = tmux.capture_pane(pane).get("text", "")
+        if _REFRESHING in text:
+            return {"ok": False, "error": f"Claude's /usage panel was still refreshing after {_USAGE_WAIT:.0f} s"}
     limits = parse_limits(text)
     if not limits:
         said = _panel_says(text)
         return {"ok": False, "error": "no limits on Claude's /usage panel"
                 + (f": {said}" if said else "")}
-    # Still "Refreshing…" when the wait ran out: these are the numbers Claude
-    # had cached, which is still what it would show a person.
-    return {"ok": True, "limits": limits, "refreshing": _REFRESHING in text}
+    return {"ok": True, "limits": limits}
 
 
 def _probe() -> dict:
@@ -382,7 +384,7 @@ def _probe_codex() -> dict:
     limits = parse_codex_limits(reply["result"] or {})
     if not limits:
         return {"ok": False, "account": account, "error": "codex reported no limits"}
-    return {"ok": True, "account": account, "limits": limits, "refreshing": False}
+    return {"ok": True, "account": account, "limits": limits}
 
 
 # Looked up when called, so a test that patches a probe gets its patch.
@@ -393,8 +395,8 @@ _last: dict[str, dict] = {}
 
 
 def read_usage(cli: str = "claude") -> dict:
-    """{ok, cli, account: {login, email}, limits: [{label, used, resets}],
-    refreshing, at} for this machine's `cli` login ("claude" or "codex"), or
+    """{ok, cli, account: {login, email}, limits: [{label, used, resets}], at}
+    for this machine's `cli` login ("claude" or "codex"), or
     {ok: False, cli, error, at} — with `missing` when codex is not installed
     here. `cli` says which was read: a board from before Codex was read here
     ignores the field it was asked with and answers for Claude.
