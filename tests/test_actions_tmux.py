@@ -918,6 +918,64 @@ class ParsePaneMenuTests(unittest.TestCase):
         # the full-width question text above the box is preserved, not cropped
         self.assertIn("per-item-adaptive caps?", m["prompt"])
 
+    # Pickers as Claude Code 2.1.339 draws them, from captured panes: no ☐ tab
+    # header, "Ask · <header>" above the question, and a footer per cursor row.
+    PICKER_2_1_339 = (
+        "❯ ask me which colors\n"
+        "────────────────────────────────────────\n"
+        "  Ask · Colors\n"
+        "  Which colors?\n"
+        "  ❯ 1. [ ] Red\n"
+        "           A warm, bold primary color.\n"
+        "    2. [✔] Green\n"
+        "           A cool, natural primary color.\n"
+        "    3. [ ] Type something else\n"
+        "       Submit\n\n"
+        "  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
+    )
+
+    def test_lone_multiselect_question_2_1_339(self):
+        m = actions.parse_pane_menu(self.PICKER_2_1_339)
+        self.assertEqual(m["kind"], "question")
+        self.assertTrue(m["multi"])
+        self.assertEqual([(o["label"], o["checked"]) for o in m["options"]],
+                         [("Red", False), ("Green", True), ("Type something else", False)])
+        self.assertEqual(m["prompt"], "Which colors?")
+        self.assertNotIn("detail", m["options"][2])  # the Submit row is not its detail
+
+    def test_cursor_on_the_submit_row_is_still_the_question(self):
+        # Tab puts the cursor on Submit and the footer says "Enter to confirm",
+        # the resume picker's phrase: still this question, not that picker.
+        cap = (self.PICKER_2_1_339.replace("  ❯ 1.", "    1.")
+               .replace("       Submit", "  ❯    Submit")
+               .replace("Space to toggle", "Enter to confirm"))
+        m = actions.parse_pane_menu(cap)
+        self.assertTrue(m["multi"])
+        self.assertEqual(m["prompt"], "Which colors?")
+        self.assertEqual(len(m["options"]), 3)
+
+    def test_long_question_drops_its_left_bar(self):
+        cap = self.PICKER_2_1_339.replace("  Which colors?", "  │ Which colors?")
+        self.assertEqual(actions.parse_pane_menu(cap)["prompt"], "Which colors?")
+
+    def test_question_tabs_2_1_339(self):
+        cap = (
+            "────────────────────────────────────────\n"
+            "  Ask  Size   Pets   Submit\n"
+            "  Which size?\n"
+            "  ❯ 1. Small\n"
+            "       A small size.\n"
+            "    2. Large\n"
+            "       A large size.\n"
+            "    3. Type something else\n\n"
+            "  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel\n"
+        )
+        m = actions.parse_pane_menu(cap)
+        self.assertFalse(m["multi"])
+        self.assertEqual(m["prompt"], "Which size?")
+        self.assertEqual([o["label"] for o in m["options"]],
+                         ["Small", "Large", "Type something else"])
+
     def test_non_menu_output_returns_none(self):
         self.assertIsNone(actions.parse_pane_menu("hello\n1. a list\n2. another\nnormal"))
         self.assertIsNone(actions.parse_pane_menu(""))
@@ -976,6 +1034,9 @@ class PaneMenuActiveTests(unittest.TestCase):
 
     def test_question_picker_is_active(self):
         self.assertIs(self._run(self.PICKER), True)
+
+    def test_multiselect_picker_2_1_339_is_active(self):
+        self.assertIs(self._run(ParsePaneMenuTests.PICKER_2_1_339), True)
 
     def test_resume_summary_picker_is_active(self):
         self.assertIs(self._run(self.RESUME_PICKER), True)

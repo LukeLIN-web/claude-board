@@ -732,7 +732,7 @@
       <div class="flex items-center gap-2 mb-2 flex-wrap">
         <span class="font-semibold" :class="timelineData?.menu?.kind === 'permission' ? 'text-red-700' : 'text-amber-800'"
               x-text="timelineData?.menu?.kind === 'permission' ? '🔐 Permission needed' : '❓ Claude is asking'"></span>
-        <span class="text-xs text-gray-500" x-text="timelineData?.menu?.multi ? 'click options to toggle, then Continue →' : 'click an option (its number is sent to the menu)'"></span>
+        <span class="text-xs text-gray-500" x-text="timelineData?.menu?.multi ? 'click options to toggle, then Continue → and Submit' : 'click an option (its number is sent to the menu)'"></span>
       </div>
       <div class="font-medium text-gray-800 mb-2" x-text="timelineData?.menu?.prompt"></div>
       <!-- An option sends its number. Single-select: the digit selects + submits
@@ -751,13 +751,13 @@
         </template>
       </div>
       <div class="flex items-center gap-2 mt-2 flex-wrap">
-        <!-- Single-select / review: Enter confirms the highlighted option. -->
-        <button x-show="!timelineData?.menu?.multi" @click="pressKey(expandedKey, ['Enter'], { always: true })"
+        <!-- Enter confirms the highlighted row: an option of a single-select picker,
+             a multiSelect picker's Submit row once Continue → put the cursor there. -->
+        <button @click="pressKey(expandedKey, ['Enter'], { always: true })"
                 class="text-xs border border-emerald-300 text-emerald-700 px-3 py-1 rounded hover:bg-emerald-50 transition">
           Submit (Enter)</button>
-        <!-- multiSelect: Enter only TOGGLES the highlighted row, so advance with
-             Tab to the next question / the "Ready to submit" review screen
-             (which renders as a picker). -->
+        <!-- multiSelect: Enter on an option only TOGGLES it; Tab moves on — to the
+             next question, the review screen, or a lone question's Submit row. -->
         <button x-show="timelineData?.menu?.multi" @click="pressKey(expandedKey, ['Tab'], { always: true })"
                 class="text-xs border border-emerald-300 text-emerald-700 px-3 py-1 rounded hover:bg-emerald-50 transition">
           Continue → (Tab)</button>
@@ -767,7 +767,7 @@
         <button @click="refreshTimeline()"
                 class="text-xs border border-gray-300 text-gray-600 px-3 py-1 rounded hover:bg-gray-100 transition">
           ⟳ Refresh</button>
-        <span x-show="timelineData?.menu?.multi" class="text-xs text-gray-400">多选题：点选项勾选/取消，选完点 "Continue →"，再在确认页点 "Submit answers"。</span>
+        <span x-show="timelineData?.menu?.multi" class="text-xs text-gray-400">多选题：点选项勾选/取消，选完点 "Continue →"，再点 "Submit (Enter)"（或确认页的 "Submit answers"）。</span>
         <span x-show="!timelineData?.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用下方输入框。</span>
       </div>
     </div>
