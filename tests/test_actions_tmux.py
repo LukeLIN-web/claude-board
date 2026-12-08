@@ -1648,6 +1648,21 @@ _BYPASS_WARNING = fixture_text("claude_bypass_warning.txt")
 _BYPASS_WARNING_ON_YES = _BYPASS_WARNING.replace(
     "\u276f No, exit\n    Yes", "  No, exit\n  \u276f Yes")
 
+# A session that captured another session's trust prompt in its own Bash
+# output, then had its Rewind picker opened: every row of the dialog is on
+# screen, but the pane's real dialog is the picker drawn below it.
+_QUOTED_TRUST_PROMPT = (
+    "\u25cf Bash(tmux -L probe capture-pane -p -t p | tail -12)\n"
+    + "  \u23bf  " + _TRUST_PROMPT.replace("\n", "\n     ") + "\n"
+    "\u25cf Bash(tmux -L probe send-keys -t p Down)\n"
+    "  \u23bf  Interrupted \u00b7 What should Claude do instead?\n"
+    + "\u2500" * 40 + "\n"
+    "  Rewind\n"
+    "  Restore the code and/or conversation to the point before\u2026\n"
+    "  \u276f (current)\n"
+    "  \u2191/\u2193 to navigate \u00b7 Enter to continue \u00b7 Esc to cancel\n"
+)
+
 # Each gate as it opens and after one Down, with the name and Yes row it has.
 _GATES = (("trust prompt", _TRUST_PROMPT, _TRUST_PROMPT_ON_YES, "Yes, I trust this folder"),
           ("bypass warning", _BYPASS_WARNING, _BYPASS_WARNING_ON_YES, "Yes, I accept"))
@@ -1675,6 +1690,8 @@ class StartupGateTests(unittest.TestCase):
         # One label alone is a session that printed the words, not the dialog.
         self.assertEqual(actions.gate_up("I said: Yes, I trust this folder"), "")
         self.assertEqual(actions.gate_up("Yes, I accept"), "")
+        # Both rows, quoted in a session's output above its own picker.
+        self.assertEqual(actions.gate_up(_QUOTED_TRUST_PROMPT), "")
 
     def test_cursor_label_reads_the_selected_option(self):
         for gate, opened, on_yes, yes in _GATES:
@@ -1777,6 +1794,9 @@ class PaneDialogTests(unittest.TestCase):
 
     def test_live_pane_has_no_dialog(self):
         self.assertEqual(_pane_dialog(_LIVE_TEXT), {"menu": False, "gate": ""})
+
+    def test_a_quoted_gate_does_not_name_the_dialog(self):
+        self.assertEqual(_pane_dialog(_QUOTED_TRUST_PROMPT), {"menu": True, "gate": ""})
 
 
 class ConfirmTrustPromptTests(unittest.TestCase):

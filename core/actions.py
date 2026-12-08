@@ -300,8 +300,9 @@ def create_session(cwd: str, platform: str = "claude") -> dict:
 #                   `--dangerously-skip-permissions` on a host whose
 #                   ~/.claude/settings.json doesn't yet carry
 #                   skipDangerousModePermissionPrompt — accepting it writes that.
-# Both rows are required to call a gate, so a session that merely printed one of
-# these strings in its output isn't mistaken for the dialog.
+# A gate is the whole screen, so both rows must sit at the bottom of the pane
+# (see _gate_rows): a session that printed them — a pane capture of another
+# session in its own tool output — has its composer drawn below them.
 _GATE_NO = "No, exit"
 _GATES = {
     "trust prompt": "Yes, I trust this folder",
@@ -379,11 +380,18 @@ def _escape_until(pane: str, is_closed, tries: int, settle: float) -> None:
         time.sleep(settle)
 
 
+def _gate_rows(text: str) -> list[str]:
+    """The rows a live startup gate's options occupy: the pane's last three
+    drawn ones — "No, exit", the Yes row, and the footer once it is painted."""
+    return [ln for ln in text.splitlines() if ln.strip()][-3:]
+
+
 def gate_up(text: str) -> str:
     """Which startup gate a captured pane shows (a _GATES name); "" for none."""
-    if _GATE_NO in text:
+    rows = "\n".join(_gate_rows(text))
+    if _GATE_NO in rows:
         for gate, yes in _GATES.items():
-            if yes in text:
+            if yes in rows:
                 return gate
     return ""
 
@@ -399,7 +407,7 @@ def _gate_cursor_label(text: str) -> str:
     Only the gates' own labels count. The pane draws "❯ " for the composer and
     for every queued message too, and neither is an option to commit.
     """
-    for ln in text.split("\n"):
+    for ln in _gate_rows(text):
         m = _GATE_CURSOR_RE.match(ln)
         if m and (m.group(1) == _GATE_NO or m.group(1) in _GATES.values()):
             return m.group(1)
