@@ -640,6 +640,24 @@ def _strip_side_preview(lines: list[str]) -> list[str]:
     return out
 
 
+def _menu_region(text: str) -> str:
+    """Only chrome below the last framed composer can belong to a live menu.
+
+    Replies and tool output often quote menu footers (or entire pickers). A
+    composer drawn below that output makes it history; its draft can quote
+    those same phrases too. Require both box borders so a picker's own ❯ row
+    isn't mistaken for an input box.
+    """
+    lines = text.splitlines()
+    for i in range(len(lines) - 1, 0, -1):
+        if lines[i].lstrip().startswith("❯") and _HRULE_RE.match(lines[i - 1]):
+            end = next((j for j in range(i + 1, len(lines))
+                        if _HRULE_RE.match(lines[j])), None)
+            if end is not None:
+                return "\n".join(lines[end + 1:])
+    return text
+
+
 def parse_pane_menu(text: str) -> Optional[dict]:
     """Parse an interactive menu (AskUserQuestion picker / permission prompt /
     multiSelect submit-review) out of a captured tmux pane, or None if no menu
@@ -657,7 +675,7 @@ def parse_pane_menu(text: str) -> Optional[dict]:
     """
     if not text:
         return None
-    lines = _strip_side_preview(text.split("\n"))
+    lines = _strip_side_preview(_menu_region(text).split("\n"))
     # Line of each marker's last match — the current picker is the lowest.
     last: dict[str, int] = {}
     for i, ln in enumerate(lines):
@@ -772,9 +790,8 @@ def parse_pane_menu(text: str) -> Optional[dict]:
 
 
 def _menu_markers_present(text: str) -> bool:
-    """Whether a captured viewport shows a live answerable menu. Matched over the
-    whole viewport — a marker's phrases need not share a line, unlike in
-    parse_pane_menu."""
+    """Whether the current UI, excluding composer/history, shows menu markers."""
+    text = _menu_region(text)
     return any(all(p in text for p in phrases) for _, phrases in _MENU_MARKERS)
 
 
@@ -972,7 +989,15 @@ def send_menu_keys(w, keys: list[str]) -> dict:
     # to kill.
     if "Escape" in keys:
         _archive_open_aside(pane, w.session_id, settle_wait=0)
-    result = tmux.send_keys(pane, *keys)
+    # One send-keys per key: keys sent together reach the CLI in one read, and a
+    # picker takes a burst like "12" as pasted text, not two presses. The pause
+    # lets a dialog that one key redrew (the next question) arm before the next.
+    for i, k in enumerate(keys):
+        if i:
+            time.sleep(_DIALOG_ARM_SETTLE)
+        result = tmux.send_keys(pane, k)
+        if not result.get("ok"):
+            break
     # A bare Esc is an interrupt. If the send landed but the turn is wedged on an
     # uninterruptible (D-state) child, the keystroke can't reach it — escalate by
     # force-reaping the Bash-tool wrapper Claude Code is blocked awaiting.

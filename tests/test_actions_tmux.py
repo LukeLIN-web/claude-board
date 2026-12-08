@@ -685,6 +685,13 @@ class SendMenuKeysOverlayTests(unittest.TestCase):
         sk.assert_called_once_with("%5", "1")
         self.assertTrue(r["ok"])
 
+    def test_each_key_is_its_own_send(self):
+        # Sent in one send-keys, "1" "2" reach a 2.1.339 picker as the text "12"
+        # and neither box toggles.
+        with _pane() as p:
+            actions.send_menu_keys(p.card, ["1", "2", "Enter"])
+        self.assertEqual(p.sent, [("1",), ("2",), ("Enter",)])
+
 
 class SendMenuKeysInterruptEscalationTests(unittest.TestCase):
     """A bare Esc that Claude Code's own interrupt can't honour (turn wedged on a
@@ -1040,6 +1047,30 @@ class PaneMenuActiveTests(unittest.TestCase):
 
     def test_resume_summary_picker_is_active(self):
         self.assertIs(self._run(self.RESUME_PICKER), True)
+
+    def test_quoted_menus_above_or_inside_composer_do_not_block_send(self):
+        for quoted in (self.PERMISSION, self.PICKER, self.RESUME_PICKER,
+                       "Ready to submit your answers\n1. Submit\n2. Cancel"):
+            for draft in ("", "Explain ↑/↓ to navigate\n  and Enter to confirm"):
+                with self.subTest(quoted=quoted, draft=draft):
+                    screen = (quoted + "\n──────────────── card-name ─\n❯ "
+                              + draft + "\n────────────────\n"
+                              "  ⏵⏵ bypass permissions on\n")
+                    self.assertIs(self._run(screen), False)
+                    self.assertIsNone(actions.parse_pane_menu(screen))
+                    with _pane(screen) as p:
+                        self.assertIsNone(actions.get_pane_menu(p.card))
+                        r = actions.send_prompt(p.card, "hello")
+                    self.assertTrue(r["ok"], r)
+                    p.send_text.assert_called_once()
+                    self.assertNotIn(("Escape",), p.sent)
+
+    def test_live_menu_below_old_composer_still_blocks(self):
+        screen = (self.PICKER + "\n────────────────\n❯ old draft\n"
+                  "────────────────\n" + self.PERMISSION)
+        self.assertIs(self._run(screen), True)
+        self.assertEqual(actions.parse_pane_menu(screen)["kind"], "permission")
+        self.assertEqual(actions._diagnose_blocker(screen)["kind"], "menu")
 
     def test_no_tty_is_unknown(self):
         self.assertIsNone(actions.pane_dialog(None))
