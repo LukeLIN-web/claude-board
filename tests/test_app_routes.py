@@ -17,7 +17,7 @@ import fastapi
 import pydantic
 
 import app as appmod
-from tests.helpers import codex_rollout, make_window, scratch_dir, user_row, write_jsonl
+from tests.helpers import assistant_row, codex_rollout, make_window, scratch_dir, user_row, write_jsonl
 
 # Everything _enriched_snapshot reads besides the cards themselves, each at a
 # value that adds nothing to a card: no hmz runs, no shells, no permission
@@ -154,6 +154,31 @@ class HistoryTimelineVisibilityTests(unittest.TestCase):
         with self.assertRaises(fastapi.HTTPException) as cm:
             appmod.api_history_timeline("sid1")
         self.assertEqual(cm.exception.status_code, 404)
+
+
+class HistoryTimelineContextTests(unittest.TestCase):
+    """The archive timeline says how full the session's context was at its last
+    reply, out of the window this host's Claude settings compact against."""
+
+    def setUp(self):
+        _allow_only(self, "/shared/ws/proj")
+        reply = assistant_row("ok", "2026-09-08T20:41:00Z")
+        reply["message"]["usage"] = {"input_tokens": 2, "cache_read_input_tokens": 150_000}
+        write_jsonl([user_row("go", "2026-09-08T20:40:00Z", cwd="/shared/ws/proj"), reply],
+                    appmod.sessions.PROJECTS_DIR / "-shared-ws-proj" / "sid1.jsonl")
+        self.home = scratch_dir()
+        p = mock.patch.object(appmod.sessions, "CLAUDE_HOME", self.home)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_out_of_the_configured_window(self):
+        (self.home / "settings.json").write_text(json.dumps({"autoCompactWindow": 300_000}))
+        self.assertEqual(appmod.api_history_timeline("sid1")["context"],
+                         {"used": 150_002, "window": 300_000})
+
+    def test_without_a_configured_window(self):
+        self.assertEqual(appmod.api_history_timeline("sid1")["context"],
+                         {"used": 150_002, "window": None})
 
 
 def _allow_only(test, include):

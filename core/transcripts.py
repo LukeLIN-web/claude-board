@@ -915,6 +915,28 @@ class _CurrentModel:
 current_model = fold_by_file(_CurrentModel)
 
 
+class _ContextUsed:
+    """Tokens the session's latest request sent the model — the input side of its
+    last main-thread reply, cache reads and writes included (0 before the first).
+    A /clear starts a new transcript, so it reads 0 again until the next reply."""
+
+    def __init__(self) -> None:
+        self.used = 0
+
+    def step(self, d: dict) -> None:
+        if d.get("isSidechain") or not _row_model(d):
+            return
+        u = d["message"].get("usage") or {}
+        self.used = sum(u.get(k) or 0 for k in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+    def result(self) -> int:
+        return self.used
+
+
+context_used = fold_by_file(_ContextUsed)
+
+
 def pretty_model(raw: str) -> str:
     """Model id -> the label Claude's own /model dialog uses: claude-opus-4-8 ->
     "Opus 4.8". Anything that doesn't parse is passed through unchanged."""

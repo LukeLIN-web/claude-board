@@ -554,6 +554,26 @@ class TestTurnContextModel(unittest.TestCase):
         self.assertEqual((act["model"], act["effort"]), ("", ""))
 
 
+def _token_count(input_tokens, window=258_400):
+    return {"type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": {"input_tokens": 10 * input_tokens},
+        "last_token_usage": {"input_tokens": input_tokens, "cached_input_tokens": input_tokens - 100,
+                             "output_tokens": 45},
+        "model_context_window": window}}}
+
+
+class TestContextUsed(unittest.TestCase):
+    """How full a Codex session's context is: its latest request's input, out of
+    the window Codex reported with it."""
+
+    def test_last_request_wins(self):
+        f = _write_rollout(ROLLOUT_LINES + [_token_count(40_000), _token_count(126_176)])
+        self.assertEqual(codex.context_used(f), {"used": 126_176, "window": 258_400})
+
+    def test_none_before_the_first_request(self):
+        self.assertIsNone(codex.context_used(_write_rollout(ROLLOUT_LINES)))
+
+
 # The VS Code / Cursor extension's app server, as `ps -eo args` prints it.
 EDITOR_APP_SERVER = ("/home/u/.cursor-server/extensions/openai.chatgpt-26.908.40401-linux-x64/"
                      "bin/linux-x86_64/codex -c features.code_mode_host=true app-server "

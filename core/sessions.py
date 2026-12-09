@@ -29,6 +29,16 @@ PROJECTS_DIR = CLAUDE_HOME / "projects"
 PROBE_CWD = Path(__file__).resolve().parents[1] / ".usage-probe"
 
 
+def claude_context_window() -> Optional[int]:
+    """The context window Claude Code compacts against when this host's settings
+    name one (`autoCompactWindow`). The model's own window is on no file."""
+    try:
+        w = json.loads((CLAUDE_HOME / "settings.json").read_text()).get("autoCompactWindow")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return w if isinstance(w, int) and w > 0 else None
+
+
 def _cwd_to_project_slug(cwd: str) -> str:
     """Mirror Claude Code's project-dir naming: / _ . all become -"""
     return cwd.replace("/", "-").replace("_", "-").replace(".", "-")

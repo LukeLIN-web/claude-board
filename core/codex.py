@@ -485,6 +485,31 @@ def session_goal(session_id: str) -> dict | None:
         return None
 
 
+class _ContextUsed:
+    """The rollout's latest request: `used`, its input tokens (cached ones are part
+    of them), and `window`, the context window Codex reported with it — None
+    before the first request."""
+
+    def __init__(self) -> None:
+        self.context: Optional[dict] = None
+
+    def step(self, d: dict) -> None:
+        p = d.get("payload") or {}
+        if d.get("type") != "event_msg" or p.get("type") != "token_count":
+            return
+        info = p.get("info") or {}
+        last = info.get("last_token_usage")
+        if last:
+            self.context = {"used": int(last.get("input_tokens") or 0),
+                            "window": info.get("model_context_window")}
+
+    def result(self) -> Optional[dict]:
+        return self.context
+
+
+context_used = transcripts.fold_by_file(_ContextUsed)
+
+
 def live_timeline(w: Window, limit: int) -> dict:
     """A live Codex card's timeline: its `events` from the clear on (see
     mark_cleared), and the skills and memory its rollout touched."""
@@ -497,6 +522,7 @@ def live_timeline(w: Window, limit: int) -> dict:
         "skills_used": activity["skills_used"],
         "memory_ops": activity["memory_ops"],
         "goal": goal,
+        "context": context_used(w.transcript_path),
     }
 
 

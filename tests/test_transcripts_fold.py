@@ -16,6 +16,7 @@ from tests.helpers import assistant_row, queue_op, scratch_dir, user_row, write_
 
 EXTRACTORS = [
     (transcripts.current_model, transcripts._CurrentModel),
+    (transcripts.context_used, transcripts._ContextUsed),
     (transcripts.session_loop, transcripts._SessionLoop),
     (transcripts.session_goal, transcripts._SessionGoal),
     (transcripts._consumed_prompts, transcripts._ConsumedPrompts),
@@ -37,6 +38,7 @@ def _tools(minute: int, *calls, model="claude-opus-4-8") -> dict:
     row = assistant_row("", _ts(minute), model=model)
     row["message"]["content"] = [{"type": "tool_use", "id": cid, "name": name, "input": inp}
                                  for cid, name, inp in calls]
+    row["message"]["usage"] = {"input_tokens": 1, "cache_read_input_tokens": 1000 * minute}
     return row
 
 

@@ -701,6 +701,11 @@
         <span x-show="timelineData?.platform && timelineData.platform !== 'claude'"
               class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
               x-text="timelineData?.platform"></span>
+        <span x-show="timelineData?.context"
+              class="text-[10px] px-1.5 rounded-full shrink-0 font-medium tabular-nums"
+              :class="contextClass(timelineData?.context)"
+              title="上下文：最近一次请求送进模型的 token（含缓存）/ 上下文窗口"
+              x-text="contextLabel(timelineData?.context)"></span>
       </h2>
       <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
         <div class="flex items-center gap-2 flex-wrap mr-auto ml-3"
@@ -1853,6 +1858,16 @@ function fleet() {
     // history, search and the Skills/Memory session lists.
     platformClass(p) {
       return { codex: 'bg-green-500', hmz: 'bg-violet-500', opencode: 'bg-orange-500' }[p] || 'bg-blue-500';
+    },
+    // The timeline header's context readout: tokens in, out of the window when known.
+    contextLabel(c) {
+      if (!c) return '';
+      const k = n => Math.round(n / 1000) + 'k';
+      return '上下文 ' + k(c.used) + (c.window ? ' / ' + k(c.window) + ' · ' + Math.round(100 * c.used / c.window) + '%' : '');
+    },
+    contextClass(c) {
+      const f = c?.window ? c.used / c.window : 0;
+      return f >= 0.85 ? 'bg-red-100 text-red-700' : f >= 0.6 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600';
     },
     // Tag colour for a memory read (↓) vs a write or edit (↑).
     memOpClass(op) {
