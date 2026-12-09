@@ -490,8 +490,9 @@ def _claude_panels(tp: str) -> dict:
     panel and an archived session's alike."""
     if not tp:
         return {"skills_used": [], "skill_contents": {}, "memory_ops": [], "plan_history": [],
-                "goal": None, "loop": None}
+                "goal": None, "loop": None, "context": None}
     act = transcripts.session_activity(tp)
+    used = transcripts.context_used(tp)
     return {
         "skills_used": act["skills_used"],
         "skill_contents": act["skill_contents"],
@@ -503,6 +504,8 @@ def _claude_panels(tp: str) -> dict:
         # The /loop prompt this session keeps re-running, pinned for the same
         # reason — and because it explains turns arriving that nobody just sent.
         "loop": transcripts.session_loop(tp),
+        # How full the session's context is, as of its latest reply.
+        "context": {"used": used, "window": sessions.claude_context_window()} if used else None,
     }
 
 
@@ -798,6 +801,7 @@ def api_history_timeline(session_id: str, limit: int = 2000) -> dict:
             "skills_used": activity["skills_used"],
             "memory_ops": activity["memory_ops"],
             "goal": codex.session_goal(thread_id),
+            "context": codex.context_used(f),
         }
     # OpenCode sessions (SQLite), judged on the directory the session records.
     try:

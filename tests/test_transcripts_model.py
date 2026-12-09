@@ -141,3 +141,36 @@ class TailRawLinesTests(unittest.TestCase):
 
     def test_missing_file(self):
         self.assertEqual(transcripts.tail_raw_lines("/nope/nothing.jsonl", 5), [])
+
+
+def _replied(ts, *, sidechain=False, model="claude-opus-5", **usage) -> dict:
+    row = assistant_row("ok", ts, model=model)
+    row["message"]["usage"] = usage
+    if sidechain:
+        row["isSidechain"] = True
+    return row
+
+
+class ContextUsedTests(unittest.TestCase):
+    """How full a session's context is: the input side of its latest reply."""
+
+    def test_counts_fresh_and_cached_input_of_the_last_reply(self):
+        p = write_jsonl([
+            _replied("2026-07-14T21:00:00Z", input_tokens=5, cache_read_input_tokens=90_000),
+            user_row("go", "2026-07-14T21:01:00Z", blocks=True),
+            _replied("2026-07-14T21:02:00Z", input_tokens=2, output_tokens=700,
+                     cache_read_input_tokens=100_000, cache_creation_input_tokens=3_000),
+        ])
+        self.assertEqual(transcripts.context_used(p), 103_002)
+
+    def test_subagent_and_synthetic_rows_do_not_count(self):
+        p = write_jsonl([
+            _replied("2026-07-14T21:00:00Z", input_tokens=1, cache_read_input_tokens=50_000),
+            _replied("2026-07-14T21:01:00Z", sidechain=True, input_tokens=9_000),
+            _replied("2026-07-14T21:02:00Z", model="<synthetic>", input_tokens=0),
+        ])
+        self.assertEqual(transcripts.context_used(p), 50_001)
+
+    def test_zero_before_the_first_reply(self):
+        p = write_jsonl([user_row("go", "2026-07-14T21:00:00Z", blocks=True)])
+        self.assertEqual(transcripts.context_used(p), 0)
