@@ -701,17 +701,17 @@
         <span x-show="timelineData?.platform && timelineData.platform !== 'claude'"
               class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
               x-text="timelineData?.platform"></span>
-        <span x-show="timelineData?.context"
-              class="text-[10px] px-1.5 rounded-full shrink-0 font-medium tabular-nums"
-              :class="contextClass(timelineData?.context)"
-              title="上下文：最近一次请求送进模型的 token（含缓存）/ 上下文窗口"
-              x-text="contextLabel(timelineData?.context)"></span>
       </h2>
       <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
         <div class="flex items-center gap-2 flex-wrap mr-auto ml-3"
              x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
       </template>
       <div class="flex items-center gap-2">
+        <span x-show="timelineData?.context"
+              class="text-xs px-1.5 rounded-full shrink-0 font-medium tabular-nums"
+              :class="contextClass(timelineData?.context)"
+              title="上下文：最近一次请求送进模型的 token（含缓存）/ 上下文窗口"
+              x-text="contextLabel(timelineData?.context)"></span>
         <!-- Assistant font-size adjuster -->
         <div class="flex items-center border border-gray-200 rounded overflow-hidden" title="正文字体大小（user / assistant）">
           <button @click="setAssistantFont(-1)"
