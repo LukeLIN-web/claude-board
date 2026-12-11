@@ -61,7 +61,9 @@ _REFRESHING = "Refreshing"
 #   Resets Oct 11, 7pm (America/Los_Angeles)
 _USED_RE = re.compile(r"(\d+(?:\.\d+)?)%\s+used\s*$")
 _RESETS_RE = re.compile(r"^\s*Resets\s+(\S.*?)\s*$")
-_BAR_CHARS = "█▉▊▋▌▍▎▏  \t"
+# v2.1.345 draws a pace mark in the bar ("██████┃█████▌  93% used"); left in,
+# it read as the heading of every limit.
+_BAR_CHARS = "█▉▊▋▌▍▎▏┃  \t"
 
 _ACCOUNT_RE = re.compile(r"^\s*(Login method|Email):\s+(\S.*?)\s*$", re.M)
 

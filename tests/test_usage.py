@@ -54,6 +54,14 @@ class ParseLimitsTests(unittest.TestCase):
         self.assertEqual(usage.parse_limits(text),
                          [{"label": "Current session", "used": 5, "resets": ""}])
 
+    def test_a_pace_mark_in_the_bar_is_not_the_heading(self):
+        # Drawn by v2.1.345, with a pace note after the reset time.
+        text = ("  Current week (all models)\n"
+                "  ██████████┃███████████████████████████████████▌    93% used\n"
+                "  Resets Dec 16, 9pm (America/Los_Angeles) · day 2 of 7\n")
+        self.assertEqual(usage.parse_limits(text), [
+            {"label": "Current week (all models)", "used": 93,
+             "resets": "Dec 16, 9pm (America/Los_Angeles) · day 2 of 7"}])
 
 class SettledTests(unittest.TestCase):
     def test_settled_panel(self):
