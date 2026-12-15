@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# codex-home.sh — build $CODEX_HOME as ~/.codex minus its global AGENTS.md.
+# codex-home.sh — build $CODEX_HOME as ~/.codex minus its per-person layers.
 #
 # Codex adds $CODEX_HOME/AGENTS.override.md (else AGENTS.md) to every session
-# and has no setting to skip it. On a login several people share, that file is
-# everyone's. Point the board's sessions at another CODEX_HOME (e.g. in
-# .env.local.<host>) whose entries all link back into ~/.codex (login, sessions,
-# config, state databases, skills), except those two files and ipc/: a shared
-# daemon would load ~/.codex's file again.
+# and lists every skill under $CODEX_HOME/skills/, with no setting to skip
+# either. On a login several people share, both are everyone's. Point the
+# board's sessions at another CODEX_HOME (e.g. in .env.local.<host>) whose
+# entries all link back into ~/.codex (login, sessions, config, state
+# databases), except those files, skills/ (Codex fills its own .system/ in) and
+# ipc/: a shared daemon would load ~/.codex's layers again.
 #
 # Idempotent. Re-run after a Codex upgrade: an entry Codex created since then
 # exists only in $CODEX_HOME, and is reported rather than moved.
@@ -18,7 +19,7 @@ if [ "$(realpath -m "$dst")" = "$(realpath -m "$src")" ]; then
     exit 1
 fi
 mkdir -p "$dst"
-own=" AGENTS.md AGENTS.override.md ipc "
+own=" AGENTS.md AGENTS.override.md skills ipc "
 status=0
 for p in "$src"/* "$src"/.[!.]*; do
     [ -e "$p" ] || continue
