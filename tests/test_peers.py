@@ -194,7 +194,7 @@ class RouteDispatchTests(_OnePeerTest):
         with mock.patch.object(peers, "_request", return_value=(200, {"ok": True})) as req:
             appmod.api_window_create(appmod.CreateBody(cwd="/tmp", host="b"))
         self.assertEqual(req.call_args[0][0], "http://127.0.0.1:7880/api/windows/create")
-        self.assertEqual(req.call_args[0][2], {"cwd": "/tmp", "platform": "claude"})
+        self.assertEqual(req.call_args[0][2], {"cwd": "/tmp", "platform": "claude", "args": []})
 
 
 class MergeTests(unittest.TestCase):

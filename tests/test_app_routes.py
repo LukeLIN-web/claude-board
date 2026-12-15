@@ -95,11 +95,12 @@ class CreateRouteTests(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_dispatches_to_create_session(self):
-        for body, platform in (({}, "claude"), ({"platform": "codex"}, "codex")):
-            with self.subTest(platform=platform), \
+        for body, platform, args in (({}, "claude", []), ({"platform": "codex"}, "codex", []),
+                                     ({"args": ["--autocompact", "180000"]}, "claude", ["--autocompact", "180000"])):
+            with self.subTest(platform=platform, args=args), \
                  mock.patch.object(appmod.actions, "create_session", return_value={"ok": True, "pane_id": "%1"}) as m:
                 r = appmod.api_window_create(appmod.CreateBody(cwd="/tmp", **body))
-            m.assert_called_once_with("/tmp", platform)
+            m.assert_called_once_with("/tmp", platform, args)
             self.assertTrue(r["ok"])
 
     def test_spawn_dirs_keeps_only_existing_dirs(self):

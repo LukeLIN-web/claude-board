@@ -594,6 +594,9 @@ class CreateBody(BaseModel):
     # Which board runs the spawn. Empty (or this host's own label) means here;
     # a configured peer label spawns on that machine, in that machine's paths.
     host: str = ""
+    # More arguments for the claude command line (platform "claude" only), e.g.
+    # ["--autocompact", "180000"] for a card that should compact sooner.
+    args: list[str] = []
 
 
 class PromptBody(BaseModel):
@@ -608,7 +611,7 @@ def api_window_create(body: CreateBody) -> dict:
     def create() -> dict:
         if not sessions._cwd_visible(body.cwd):
             raise HTTPException(403, "cwd is hidden by the dashboard filter")
-        return actions.create_session(body.cwd, body.platform)
+        return actions.create_session(body.cwd, body.platform, body.args)
     return _on_host(body, "/api/windows/create", create)
 
 

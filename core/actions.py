@@ -239,14 +239,17 @@ def close_session(w) -> dict:
     return {"ok": True, "pid": pid, "message": f"SIGTERM sent to {pid}"}
 
 
-def create_session(cwd: str, platform: str = "claude") -> dict:
+def create_session(cwd: str, platform: str = "claude", args: list[str] | None = None) -> dict:
     """Spawn a new tmux window in `cwd` (validated server-side).
 
     `platform` selects the CLI: "claude" (default) launches Claude Code with
     permission prompts skipped; "codex" launches the Codex TUI on Astra/high in
     `--yolo` mode so the fleet can drive it without per-action approval prompts; "hmz" opens
     the humanize interface, whose flows run every agent with approvals bypassed.
+    `args` go on a claude card's command line after the board's own flag.
     """
+    if args and platform != "claude":
+        return {"ok": False, "error": f"args are for claude cards, not {platform}"}
     if not cwd or not cwd.strip():
         return {"ok": False, "error": "cwd is required"}
     resolved = os.path.expanduser(cwd.strip())
@@ -277,6 +280,8 @@ def create_session(cwd: str, platform: str = "claude") -> dict:
         # hmz finds its agents, claude and codex, off PATH by itself; their hooks
         # and Bash calls only look on PATH (an RLCR Stop hook runs codex).
         return tmux.new_window(resolved, ["hmz"], runs=("claude", "codex"))
+    elif args:
+        r = tmux.new_window(resolved, ["claude", "--dangerously-skip-permissions", *args])
     else:
         r = tmux.new_window(resolved)
     # First spawn into a directory raises the CLI's folder-trust prompt, Codex's
