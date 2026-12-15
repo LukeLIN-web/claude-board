@@ -243,7 +243,8 @@ def create_session(cwd: str, platform: str = "claude", args: list[str] | None = 
     """Spawn a new tmux window in `cwd` (validated server-side).
 
     `platform` selects the CLI: "claude" (default) launches Claude Code with
-    permission prompts skipped; "codex" launches the Codex TUI on gpt-6.3-astra/high in
+    permission prompts skipped; "codex" launches the Codex TUI, on the model and effort of that host's
+    Codex config, in
     `--yolo` mode so the fleet can drive it without per-action approval prompts; "hmz" opens
     the humanize interface, whose flows run every agent with approvals bypassed.
     `args` go on a claude card's command line after the board's own flag.
@@ -267,9 +268,9 @@ def create_session(cwd: str, platform: str = "claude", args: list[str] | None = 
         #   check_for_update_on_startup=false: an update offer, on "1. Update
         #     now", which runs the installer in place of the session.
         r = tmux.new_window(resolved, ["codex", "--yolo", "--no-daemon",
-                                       "-c", "check_for_update_on_startup=false",
-                                       "-m", "gpt-6.3-astra",
-                                       "-c", 'model_reasoning_effort="high"'])
+                                       "-c", "check_for_update_on_startup=false"])
+        # No -m or effort: a card runs on the default the host's ~/.codex/config.toml
+        # sets (user 2026-12-14「不要写死， 就永远用默认。」).
     elif platform == "hmz":
         # Its first start would otherwise hold the new card on a question in a
         # box over the composer: whether to send error reports. Answered yes
