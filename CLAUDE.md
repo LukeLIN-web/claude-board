@@ -71,6 +71,11 @@ Prefer deleting code over explaining unnecessary code. Prefer repairing the mode
 
 # claude-board
 
+## 共享机器内存
+
+- 在共享机器上启动或排查训练、推理、评测任务时，先读 [系统内存维护约定](docs/memory-maintenance.md)。检查容量、PSI 与 NUMA 连续空闲块；限制 worker、预取和 pinned buffer，回收自己任务的资源。
+- 全机内存整理由一个维护 session 协调；其他 session 不重复整理，不自行清缓存、关闭 swap 或修改全局 THP 参数。凭据不写入文档或通知。
+
 ## Live testing
 
 - 需要用真实 session 实测(发送链路探针、landed-verify、菜单/overlay 解析等)时,**开一个 haiku 的专用测试 session**(`claude --model haiku`),探针只发到那里;不要往默认模型的 session 里发测试消息——每条探针都是一次真实模型调用,烧额度且污染正常工作的会话。

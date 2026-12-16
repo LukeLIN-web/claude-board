@@ -115,6 +115,10 @@ FLEET_PEER_TUNNELS="7880:hostb:7879"   # <本地端口>:<ssh 主机>:<对端端�
 
 每份 board 每 15 秒读一次本机的 `nvidia-smi`。页头的 **GPUs** 列出每台机器的每张卡上有什么；会话起的进程在哪张卡上，那张卡片上就标出来（`GPU b:3`）。`/api/windows` 的 `gpus` 字段是同一份数据，给排卡的脚本用。经 `scripts/gpu_wait.py`（包住一个作业、等够空卡再起，见它的 docstring；谁的作业先上见 `scripts/gpu_busy.py`）占住的卡和排队等卡的作业也会列出来。想在页面上看到某台机器的作业，那台就要跑一份 board，哪怕上面没有会话。
 
+### 共享机器内存维护
+
+在多台共享机器上启动训练、推理或评测任务时，参照[系统内存维护约定](docs/memory-maintenance.md)检查容量、NUMA 连续空闲块和内存压力。文档包含 session 的资源使用约定、只读诊断命令及由维护 session 协调的一次性整理步骤。
+
 ## 致谢
 
 - [HarnessKit](https://github.com/RealZST/HarnessKit) — 跨平台 skill 管理的 UI 参考
