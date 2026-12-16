@@ -222,15 +222,16 @@ _session_cache: dict[Path, tuple[tuple[int, int], Optional[dict]]] = {}
 
 # A live card asks for its activity every 2s tick.
 @transcripts.memo_by_file
-def extract_codex_session_activity(path: Path | str) -> dict:
+def extract_codex_session_activity(path: Path | str, since_ms: int = 0) -> dict:
     """Scan shell commands, code-mode exec calls, and patches for file activity.
-    Read again only once the rollout changes; the result is shared, so callers
-    must not change it.
+    Live views pass their clear cutoff; history keeps all activity. Model and
+    effort describe the session even before its first post-clear turn. Read
+    again only when the rollout or cutoff changes; callers must not mutate it.
     """
-    return _scan_activity(Path(path))
+    return _scan_activity(Path(path), since_ms)
 
 
-def _scan_activity(p: Path) -> dict:
+def _scan_activity(p: Path, since_ms: int = 0) -> dict:
     tally = transcripts.ActivityTally()
     model = ""
     effort = ""
@@ -248,7 +249,7 @@ def _scan_activity(p: Path) -> dict:
                 if e:
                     effort = e
 
-            if t != "response_item":
+            if t != "response_item" or _before_clear(d.get("timestamp", ""), since_ms):
                 continue
             item_type = payload.get("type")
             name = payload.get("name", "").rsplit(".", 1)[-1]
@@ -532,14 +533,14 @@ turn_open = transcripts.fold_by_file(_TurnOpen)
 
 
 def live_timeline(w: Window, limit: int) -> dict:
-    """A live Codex card's timeline: its `events` from the clear on (see
-    mark_cleared), and the skills and memory its rollout touched."""
+    """A live Codex card's events, skills and memory since its last clear."""
     goal = session_goal(w.session_id)
     if not w.transcript_path:
         return {"events": [], "goal": goal}
-    activity = extract_codex_session_activity(w.transcript_path)
+    since = cleared_at_ms(w.pid)
+    activity = extract_codex_session_activity(w.transcript_path, since_ms=since)
     return {
-        "events": codex_timeline(w.transcript_path, limit=limit, since_ms=cleared_at_ms(w.pid)),
+        "events": codex_timeline(w.transcript_path, limit=limit, since_ms=since),
         "skills_used": activity["skills_used"],
         "memory_ops": activity["memory_ops"],
         "goal": goal,
@@ -891,7 +892,7 @@ def codex_window_dicts() -> list[dict]:
         d = w.to_dict()
         tp = Path(w.transcript_path) if w.transcript_path else None
         since = cleared_at_ms(w.pid)
-        activity = extract_codex_session_activity(tp) if tp else {}
+        activity = extract_codex_session_activity(tp, since_ms=since) if tp else {}
         current_task = _last_assistant_text(events, since)
         d.update({
             "permission_msg": None,

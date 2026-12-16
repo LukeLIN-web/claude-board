@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from core import codex, sessions, transcripts
-from tests.helpers import codex_rollout, scratch_dir, write_jsonl
+from tests.helpers import codex_rollout, make_window, scratch_dir, write_jsonl
 
 
 # A minimal rollout mirroring the on-disk event ordering of a real session:
@@ -230,6 +230,48 @@ class TestClearHidesPreClearEvents(unittest.TestCase):
         self.assertEqual(codex.cleared_at_ms(99999), 0)
         codex.mark_cleared(99999)
         self.assertGreater(codex.cleared_at_ms(99999), 0)
+
+    def test_clear_resets_live_activity_and_new_reads_reappear(self):
+        cmd = ("cat /home/u/.codex/skills/review/SKILL.md "
+               "/home/u/.codex/memories/notes.md")
+        old = {**_exec(cmd), "timestamp": "2026-06-11T10:00:00Z"}
+        path = _write_rollout([
+            {"type": "turn_context", "timestamp": old["timestamp"],
+             "payload": {"model": "test-model", "effort": "high"}}, old])
+        w = make_window(platform="codex", transcript_path=str(path))
+        expected = [{"name": "notes", "operation": "read"}]
+
+        def check_live(skills, memories):
+            with mock.patch.object(codex, "_discover", return_value=[(w, [])]), \
+                 mock.patch.object(codex, "session_goal", return_value=None):
+                card = codex.codex_window_dicts()[0]
+                timeline = codex.live_timeline(w, 2000)
+            for result in (card, timeline):
+                self.assertEqual(result["skills_used"], skills)
+                self.assertEqual(result["memory_ops"], memories)
+            self.assertEqual(card["model"], "test-model")
+            self.assertEqual(card["effort"], "high")
+
+        # Warm both caches, then clear without changing the rollout file.
+        check_live(["review"], expected)
+        archive = codex.extract_codex_session_activity(path)
+        with mock.patch.object(codex.time, "time", return_value=CLEAR_CUTOFF_MS / 1000):
+            codex.mark_cleared(w.pid)
+        check_live([], [])
+        self.assertEqual(codex.extract_codex_session_activity(path), archive)
+
+        # Reading the same files again at the cutoff must count as new use.
+        with path.open("a") as f:
+            f.write(json.dumps({**old, "timestamp": "2026-06-11T11:00:00Z"}) + "\n")
+        check_live(["review"], expected)
+        self.assertEqual(codex.extract_codex_session_activity(
+            path, since_ms=CLEAR_CUTOFF_MS)["memory_breakdown"]["per_memory_reads"],
+            {"notes": 1})
+        self.assertEqual(codex.extract_codex_session_activity(
+            path)["memory_breakdown"]["per_memory_reads"], {"notes": 2})
+        with mock.patch.object(codex.time, "time", return_value=CLEAR_CUTOFF_MS / 1000 + 1):
+            codex.mark_cleared(w.pid)
+        check_live([], [])
 
 
 class TestRolloutFdSelection(unittest.TestCase):
