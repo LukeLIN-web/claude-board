@@ -1142,6 +1142,9 @@ def _diagnose_blocker(text: str) -> Optional[dict]:
     if tmux.goal_panel_open(text):
         # Esc only closes the panel; the goal itself stays set.
         return {"kind": "goal", "label": "the /goal panel", "warn": False}
+    if _codex_rate_limit_prompt_open(text):
+        return {"kind": "rate-limit", "label": "Codex's “Approaching rate limits” prompt",
+                "warn": False}
     if _menu_markers_present(text):
         return {"kind": "menu", "label": "a permission/choice menu", "warn": True}
     return None
@@ -1663,6 +1666,29 @@ def _codex_picker(text: str, head: str) -> Optional[tuple[list[tuple[int, str]],
     if idx < 0:
         return None
     return _picker_rows("\n".join(lines[idx + 1:]), _CODEX_ROW_RE, _CODEX_TAG_RE)
+
+
+# Codex's offer of a cheaper model, raised at the end of a turn once a usage
+# limit runs low, at most once a session (0.177.1):
+#
+#     Approaching rate limits
+#     Switch to gpt-6-luna for lower credit usage?
+#
+#   › 1. Switch to gpt-6-luna                   Fast and affordable model for …
+#     2. Keep current model
+#     3. Keep current model (never show again)  Hide future rate limit reminders
+#
+# It sits where the composer goes with its cursor on "Switch", so every send to
+# the card was refused "a picker is open on this pane". Esc closes it picking no
+# row, which keeps the session's model as row 2 does.
+_CODEX_RATE_LIMIT_HEAD = "Approaching rate limits"
+
+
+def _codex_rate_limit_prompt_open(text: str) -> bool:
+    """Whether that offer is on screen: its cursor below the header, and no
+    composer drawn under it."""
+    picker = _codex_picker(text, _CODEX_RATE_LIMIT_HEAD)
+    return bool(picker and picker[1] and picker_cursor_row(text, "›"))
 
 
 def _codex_pickers_closed(text: str) -> bool:
