@@ -212,6 +212,28 @@ class SendPromptTests(unittest.TestCase):
             actions.send_prompt(p.card, "line1\nline2\nline3")
         self.assertEqual(p.send_text.call_args[0][1], "line1 line2 line3")
 
+    def test_pasted_controls_are_removed_before_landed_verification(self):
+        for platform, screen in (("claude", _LIVE_TEXT), ("codex", _CODEX_LIVE_TEXT)):
+            with self.subTest(platform=platform), \
+                 _pane(screen, window=_fake_window("/dev/pts/3", platform)) as p:
+                r = actions.send_prompt(p.card, "1. \x04乙, 2. 乙\x00\x03\x1b\x7f\x9b")
+            self.assertTrue(r["ok"])
+            self.assertEqual(p.send_text.call_args[0][1], "1. 乙, 2. 乙")
+
+    def test_control_only_prompt_is_empty_and_never_typed(self):
+        with _pane() as p:
+            r = actions.send_prompt(p.card, "\x00\x04\x1b\x7f\r\n\t")
+        self.assertEqual(r, {"ok": False, "error": "prompt is empty"})
+        p.send_text.assert_not_called()
+        p.send_keys.assert_not_called()
+
+    def test_prompt_whitespace_and_unicode_survive(self):
+        text = "  中文\r\nline2\rline3\t👩\u200d💻 e\u0301  "
+        with _pane() as p:
+            r = actions.send_prompt(p.card, text)
+        self.assertTrue(r["ok"])
+        self.assertEqual(p.send_text.call_args[0][1], "中文 line2 line3 👩\u200d💻 e\u0301")
+
     def test_shell_foreground_refuses_to_send(self):
         # If the TUI exited or was suspended, the pane's foreground process is
         # its parent shell — injected text would echo at the shell prompt and

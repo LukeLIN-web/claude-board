@@ -317,6 +317,18 @@ def _request(**headers):
 
 
 class PromptRouteTests(unittest.TestCase):
+    def test_tracking_records_the_text_that_reaches_the_terminal(self):
+        w = make_window(session_id="s-controls")
+        with mock.patch.object(appmod.sessions, "find_window", return_value=w), \
+             mock.patch.object(appmod.actions, "send_prompt", return_value={"ok": True}) as send, \
+             mock.patch.object(appmod.promptqueue, "record_sent") as queue, \
+             mock.patch.object(appmod.sentlog, "record") as log:
+            r = appmod.api_window_prompt(4321, appmod.PromptBody(text="1. \x04乙\r\n2. 乙"), _request())
+        self.assertTrue(r["ok"])
+        send.assert_called_once_with(w, "1. 乙 2. 乙")
+        self.assertEqual(queue.call_args.args, (4321, "1. 乙 2. 乙"))
+        self.assertEqual(log.call_args.args, (w.session_id, "1. 乙 2. 乙", "web"))
+
     def test_dispatches_to_send_prompt(self):
         # The route now guards on a visible window before sending.
         w = make_window(session_id="s-dispatch")

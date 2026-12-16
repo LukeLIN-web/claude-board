@@ -17,7 +17,7 @@ text. These tests take sessions through the board's own code paths:
 Per CLAUDE.md, sessions run on haiku and every prompt here goes to one of them.
 They run on a tmux server of their own (`tmux -L claude-board-live-<pid>`), so
 nothing here can type into a pane someone is working in, and that server is
-killed at the end. The run costs two short haiku turns; the usage probe's
+killed at the end. The run costs three short haiku turns; the usage probe's
 commands reach no model.
 
     pytest tests/live --run-live -v
@@ -184,10 +184,10 @@ def _answered(live: Live, nonce: str):
     return None
 
 
-def _ask(live: Live) -> str:
+def _ask(live: Live, control: str = "") -> str:
     """Send one probe through the board, wait for haiku's answer; the transcript path."""
     nonce = f"PONG{uuid.uuid4().hex[:6].upper()}"
-    r = actions.send_prompt(sessions.find_window(live.pid), f"Reply with only the word {nonce} and nothing else. Use no tools.")
+    r = actions.send_prompt(sessions.find_window(live.pid), f"Reply{control} with only the word {nonce} and nothing else. Use no tools.")
     assert r.get("ok"), f"send failed: {r}"
     path = _wait_for(lambda: _answered(live, nonce), 120, 1.0)
     assert path, f"no answer with {nonce} in the session's transcript"
@@ -199,6 +199,14 @@ def test_prompt_lands_and_is_answered(live):
     assert "haiku" in transcripts.current_model(path).lower()
     w = _wait_for(lambda: (w := sessions.find_window(live.pid)) and w.status == "idle" and w, 30)
     assert w, f"card status stayed {sessions.find_window(live.pid).status!r} after the answer"
+
+
+def test_prompt_with_pasted_ctrl_d_is_answered(live):
+    path = _ask(live, control="\x04")
+    assert "haiku" in transcripts.current_model(path).lower()
+    rows = [e["text"] for e in transcripts.timeline(path, limit=50) if e["kind"] == "user_text"]
+    assert any("Reply with only the word PONG" in text for text in rows)
+    assert all("\x04" not in text for text in rows)
 
 
 def test_send_clears_an_open_rewind_panel(live):

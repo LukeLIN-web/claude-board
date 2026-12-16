@@ -1202,6 +1202,18 @@ def _clear_blocker(pane: str) -> Optional[dict]:
     return {**b, "cleared": False}
 
 
+def prompt_text(text: str) -> str:
+    """Single-line text for both terminal injection and sent-message tracking.
+
+    Pasted control bytes can become editing keys or disappear in the TUI,
+    making landed verification compare against text the composer cannot show.
+    Keep Unicode text (including emoji joiners); fold tabs and line endings.
+    """
+    text = (text or "").replace("\r\n", "\n")
+    text = re.sub(r"[\r\n\t]", " ", text)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text).strip()
+
+
 def send_prompt(w, text: str) -> dict:
     """Inject a single-line prompt into the tmux pane window `w` runs in."""
     pane, err = _pane_of(w)
@@ -1230,8 +1242,7 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
     if fg in _SHELL_COMMS:
         return {"ok": False,
                 "error": f"pane is at a shell prompt ({fg}) — TUI not running"}
-    # v1 is single-line: fold any internal newlines into spaces.
-    collapsed = " ".join((text or "").split("\n")).strip()
+    collapsed = prompt_text(text)
     if not collapsed:
         return {"ok": False, "error": "prompt is empty"}
     if len(collapsed) > _MAX_PROMPT_CHARS:
