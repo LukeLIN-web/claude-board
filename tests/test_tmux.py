@@ -1488,6 +1488,19 @@ class ComposerHasTailTests(unittest.TestCase):
         )
         self.assertTrue(self._tail(cap, "run the benchmark suite", marker="›"))
 
+    def test_codex_status_and_session_title_are_outside_composer(self):
+        for marker in tmux.COMPOSER_MARKERS["codex"]:
+            cap = (f"{marker} \n\n"
+                   "  GPT-6 high · /tmp/project · run the benchmark suite\n"
+                   "  ← for agents · ? for shortcuts\n")
+            for text in ("a", "run the benchmark suite"):
+                with self.subTest(marker=marker, text=text):
+                    self.assertFalse(self._tail(cap, text, marker=marker))
+
+    def test_codex_wrapped_draft_still_counts(self):
+        cap = "› run the benchmark\n  suite\n\n  GPT-6 high · /tmp/project\n"
+        self.assertTrue(self._tail(cap, "run the benchmark suite", marker="›"))
+
     def test_claude_stranded_slash_command_is_detected(self):
         cap = (
             "✻ Cogitated for 3m 17s\n"
@@ -1821,3 +1834,40 @@ class TrailingSemicolonEscapeTests(unittest.TestCase):
         (literal,) = self._literal_calls(calls)
         self.assertEqual(literal[-1], "goal 2. 重跑(钉死)\\;")
         self.assertEqual(set(seen_tails), {"goal 2. 重跑(钉死);"})
+
+
+class CodexSubmitTests(unittest.TestCase):
+    def _send(self, composer):
+        calls = []
+        screen = (composer + '\n\n'
+                  '  GPT-6 high · /tmp/project · a\n'
+                  '  ← for agents · ? for shortcuts\n')
+        with _patch_run(_recorder(calls, stdout=screen)), \
+             mock.patch.object(tmux, '_cli_read_all', return_value=True), \
+             mock.patch.object(tmux.time, 'sleep'):
+            result = tmux.send_text('%5', 'a', marker='›')
+        enters = [c for c in calls if c[-1] == 'Enter']
+        return result, enters, calls
+
+    def test_empty_hint_means_sent_without_extra_enters(self):
+        result, enters, calls = self._send(
+            '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m')
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(enters), 1)
+        self.assertTrue(any('capture-pane' in c and '-e' in c for c in calls))
+
+    def test_actual_draft_is_still_unsent(self):
+        result, enters, _ = self._send('› a')
+        self.assertFalse(result['ok'])
+        self.assertEqual(len(enters), tmux._SUBMIT_VERIFY_RETRIES + 1)
+
+    def test_actual_text_equal_to_hint_is_not_discarded(self):
+        screen = '\x1b[1m›\x1b[0m Ask Codex to do anything\n\n  status\n'
+        with _patch_run(stdout=screen):
+            self.assertTrue(tmux._composer_has_tail('%5', 'Ask Codex to do anything', '›'))
+
+    def test_dim_reset_and_colour_components(self):
+        screen = ('› \x1b[2mhint\nwrapped\x1b[22mtyped '
+                  '\x1b[38;5;2mgreen\x1b[0m '
+                  '\x1b[38;2;0;2;22mrgb\x1b[m\n')
+        self.assertEqual(tmux._without_dim_text(screen), '› \ntyped green rgb\n')
