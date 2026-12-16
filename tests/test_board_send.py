@@ -1,7 +1,9 @@
 """board-send.py's target matching (key, then name, then session-id prefix) and how it
 names the session that sent the line."""
 import importlib.util
+import json
 import os
+import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -24,6 +26,20 @@ class MatchTests(unittest.TestCase):
 
     def test_name(self):
         self.assertEqual([w["key"] for w in bs.match(WINS, "agent-harness-w19")], ["71:5"])
+
+    def test_codex_dispatch_name_is_scoped_to_its_checkout(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            names = Path(cwd) / ".humanize/dispatch-scan/card-names.json"
+            names.parent.mkdir(parents=True)
+            names.write_text(json.dumps({"peer:1": "worker", "peer:2": "worker"}))
+            card = {"key": "peer:1", "name": None, "platform": "codex", "cwd": cwd}
+            other = dict(card, key="peer:2", cwd=str(Path(cwd) / "elsewhere"))
+            self.assertEqual(bs.match([card, other], "worker"), [card])
+            named = {"key": "peer:3", "name": "worker"}
+            self.assertEqual(len(bs.match([card, named], "worker")), 2)
+            self.assertEqual(bs.match([dict(card, name="new")], "worker"), [])
+            names.write_text("{")
+            self.assertEqual(bs.match([card, named], "worker"), [named])
 
     def test_session_id_prefix(self):
         self.assertEqual([w["key"] for w in bs.match(WINS, "79d5d1aa-")], ["63:124275"])

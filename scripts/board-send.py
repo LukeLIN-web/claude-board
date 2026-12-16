@@ -9,7 +9,8 @@ FLEET_UPSTREAM set that is the whole fleet (core/peers.py UPSTREAM) — as, in
 order: the card key ("63:124275"), the session name ("agent-harness-dispatcher"),
 or a prefix of at least 6 characters of the session id ("79d5d1aa"). The first
 rule that matches anything decides; more than one card under it is an error
-that lists them, never a guess.
+that lists them, never a guess. For a nameless Codex card, the session name
+can come from todo-dispatch's --name registry in the card's checkout.
 
 The send goes through the board's own prompt route, so it gets what that route
 does — the right tmux server and pane, the landed check, the paste handling for
@@ -21,6 +22,7 @@ Exit: 0 sent · 1 the board refused or failed the send · 2 no card / ambiguous 
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
@@ -62,9 +64,23 @@ def call(url: str, token: str, method: str = "GET", body: dict | None = None, ti
 
 
 def match(windows: list[dict], target: str) -> list[dict]:
+    @functools.cache
+    def dispatch_names(cwd: str) -> dict:
+        # Read dispatch.py's CARD_NAMES once per checkout for this snapshot.
+        try:
+            names = json.loads((Path(cwd) / ".humanize/dispatch-scan/card-names.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return names if isinstance(names, dict) else {}
+
+    def name(w: dict) -> str | None:
+        if not w.get("name") and w.get("platform") == "codex" and w.get("cwd"):
+            return dispatch_names(w["cwd"]).get(w["key"])
+        return w.get("name")
+
     rules = [
         lambda w: str(w.get("key")) == target,
-        lambda w: w.get("name") == target,
+        lambda w: name(w) == target,
         lambda w: len(target) >= MIN_ID_PREFIX and str(w.get("session_id") or "").startswith(target),
     ]
     for rule in rules:
