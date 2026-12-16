@@ -592,6 +592,32 @@ class SendPromptBlockerTests(unittest.TestCase):
                 self.assertIn("/goal panel", r["note"])
                 self.assertNotIn("⚠", r["note"])  # closing it leaves the goal set
 
+    def test_codex_rate_limit_prompt_is_escaped_then_send_delivers_with_note(self):
+        # Codex puts its offer of a cheaper model where the composer goes, its
+        # cursor on "Switch". Until something Esc'd it, every send to the card,
+        # /clear included, failed "a picker is open on this pane".
+        codex = _fake_window("/dev/pts/3", platform="codex")
+        prompt = fixture_text("codex_rate_limit_prompt.txt")
+        with _pane(window=codex) as p:
+            p.capture_pane.side_effect = lambda *a, **k: {
+                "ok": True, "text": _CODEX_LIVE_TEXT if p.sent else prompt}
+            r = actions.send_prompt(p.card, "/clear")
+        self.assertEqual(p.sent, [("Escape",)])  # Esc picks no row: the model stays
+        p.send_text.assert_called_once()
+        self.assertTrue(r["ok"], r)
+        self.assertIn("Approaching rate limits", r["note"])
+        self.assertNotIn("⚠", r["note"])
+
+    def test_a_codex_reply_quoting_the_rate_limit_prompt_gets_no_escape(self):
+        # Under a drawn composer the prompt is history; an Esc there would
+        # interrupt a turn in progress.
+        codex = _fake_window("/dev/pts/3", platform="codex")
+        quoted = fixture_text("codex_rate_limit_prompt.txt") + _CODEX_LIVE_TEXT
+        with _pane(quoted, window=codex) as p:
+            r = actions.send_prompt(p.card, "hello")
+        self.assertEqual(p.sent, [])
+        self.assertTrue(r["ok"], r)
+
     def test_blocker_that_wont_clear_reports_specific_error_without_typing(self):
         r, sk, st = self._send_with_blocker(self._MODEL_DIALOG, clears=False)
         self.assertFalse(r["ok"])
