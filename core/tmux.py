@@ -570,17 +570,50 @@ def _grow_detached(pane: str) -> None:
         resize_window(pane, max(cols, _SEND_MIN_COLS), max(rows, _SEND_MIN_ROWS))
 
 
-def capture_pane(pane: str, scrollback: int = 0) -> dict:
+def capture_pane(pane: str, scrollback: int = 0, *, exclude_dim: bool = False) -> dict:
     """Return the text of `pane` as {ok, text} (never raises).
 
     `scrollback` > 0 includes that many lines of history above the visible area —
     needed for tall interactive menus whose top options scroll off-screen.
     """
     history = ("-S", f"-{scrollback}") if scrollback > 0 else ()
-    r = _run("capture-pane", "-p", *history, "-t", pane)
+    r = _run("capture-pane", "-p", *(("-e",) if exclude_dim else ()), *history, "-t", pane)
     if not r["ok"]:
         return {"ok": False, "error": r["error"], "text": ""}
-    return {"ok": True, "text": r["stdout"]}
+    text = _without_dim_text(r["stdout"]) if exclude_dim else r["stdout"]
+    return {"ok": True, "text": text}
+
+
+def _without_dim_text(text: str) -> str:
+    """Remove SGR styling and dim ghost text, preserving its line boundaries.
+
+    Codex draws its empty-composer hint dim; matching its plain-text capture
+    mistakes short prompts such as 'a' for an unsent draft. Typed text with the
+    same words must still count, so distinguish the terminal attribute.
+    """
+    parts = []
+    dim = False
+    end = 0
+    for match in re.finditer(r"\x1b\[([0-9;]*)m", text):
+        chunk = text[end:match.start()]
+        parts.append("\n" * chunk.count("\n") if dim else chunk)
+        codes = [int(c or 0) for c in match[1].split(";")]
+        i = 0
+        while i < len(codes):
+            code = codes[i]
+            if code in (38, 48, 58) and i + 1 < len(codes):
+                # Colour components (e.g. palette index 2) aren't attributes.
+                i += 5 if codes[i + 1] == 2 else 3
+                continue
+            if code in (0, 22):
+                dim = False
+            elif code == 2:
+                dim = True
+            i += 1
+        end = match.end()
+    chunk = text[end:]
+    parts.append("\n" * chunk.count("\n") if dim else chunk)
+    return "".join(parts)
 
 
 def send_keys(pane: str, *keys: str) -> dict:
@@ -751,7 +784,9 @@ def _composer_region(cap: str, marker: str) -> Optional[str]:
 
 def _composer_has_tail(pane: str, text: str, marker: str) -> bool:
     """_tail_in over a fresh capture of `pane`."""
-    return _tail_in(capture_pane(pane).get("text", ""), text, marker)
+    cap = (capture_pane(pane, exclude_dim=True) if marker in COMPOSER_MARKERS["codex"]
+           else capture_pane(pane))
+    return _tail_in(cap.get("text", ""), text, marker)
 
 
 def _tail_in(cap: str, text: str, marker: str) -> bool:
@@ -785,15 +820,9 @@ def _tail_in(cap: str, text: str, marker: str) -> bool:
         return False
     if _BTW_OVERLAY_FOOTER in region or goal_panel_open(cap):
         return False
-    # The composer ends at its bottom rule. Below it sit the status line and the
-    # agent and task panels, whose text a short needle matches: a submitted "2"
-    # read as stranded in "← 2 agents", and a submitted "b" in "bypass".
-    body = []
-    for ln in region.splitlines():
-        if body and ln.strip() and set(ln.strip()) <= _CHROME_CHARS:
-            break
-        body.append(ln)
-    squeezed = "".join("".join(body).split())
+    # Use the same bounds as other composer reads. Codex separates its status
+    # and session title with a blank line, without a horizontal bottom rule.
+    squeezed = "".join((_composer_text(cap, marker) or "").split())
     if _PASTED_PLACEHOLDER_RE.search(squeezed):
         return True
     return needle in squeezed
