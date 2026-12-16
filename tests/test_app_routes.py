@@ -942,3 +942,45 @@ class SnapshotAgeTests(unittest.TestCase):
         self.assertEqual(snap["event"], "snapshot")
         self.assertEqual(beat["event"], "heartbeat")
         self.assertAlmostEqual(json.loads(beat["data"])["age"], 30, delta=2)
+
+
+class SlowSnapshotStreamTests(unittest.IsolatedAsyncioTestCase):
+    """A slow reader must catch up and keep receiving changes after a backlog."""
+
+    async def test_backlog_delivers_latest_state_and_keeps_subscription(self):
+        st = appmod.State()
+        request = mock.Mock()
+        request.is_disconnected = mock.AsyncMock(return_value=False)
+
+        async def publish(snapshots):
+            with mock.patch.object(appmod.asyncio, "to_thread", new=mock.AsyncMock(
+                    side_effect=snapshots)), mock.patch.object(
+                    appmod.asyncio, "sleep", new=mock.AsyncMock(
+                        side_effect=[None] * (len(snapshots) - 1) + [asyncio.CancelledError()])):
+                with self.assertRaises(asyncio.CancelledError):
+                    await appmod._watcher()
+
+        with mock.patch.object(appmod, "state", st):
+            response = await appmod.api_events(request)
+            stream = response.body_iterator
+            try:
+                await anext(stream)  # initial snapshot
+                await anext(stream)  # initial heartbeat
+                # A suspended tab/tunnel misses more than the former 32-slot
+                # queue. The permission has cleared by the time it reads again.
+                snapshots = [{"windows": [{"key": "peer:100", "updated_at": i,
+                                           "triage": "waiting_perm" if i < 39 else "working"}],
+                              "counts": {}, "ts": i} for i in range(40)]
+                await publish(snapshots)
+                event = await anext(stream)
+                self.assertEqual(event["event"], "snapshot")
+                self.assertEqual(json.loads(event["data"]), snapshots[-1])
+
+                next_snapshot = {**snapshots[-1], "windows": [], "ts": 40}
+                await publish([next_snapshot])
+                event = await anext(stream)
+                self.assertEqual(event["event"], "snapshot")
+                self.assertEqual(json.loads(event["data"]), next_snapshot)
+            finally:
+                await stream.aclose()
+            self.assertFalse(st.subscribers)

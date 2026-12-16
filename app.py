@@ -367,14 +367,15 @@ async def _watcher() -> None:
             if sig != state.last_signature:
                 state.last_signature = sig
                 payload = json.dumps(snap)
-                dead: list[asyncio.Queue] = []
                 for q in list(state.subscribers):
                     try:
                         q.put_nowait(payload)
                     except asyncio.QueueFull:
-                        dead.append(q)
-                for q in dead:
-                    state.subscribers.discard(q)
+                        # Each event is a complete snapshot. A slow reader only
+                        # needs the latest one, and must stay subscribed: dropping
+                        # it here leaves a live heartbeat stream with frozen cards.
+                        q.get_nowait()
+                        q.put_nowait(payload)
         except Exception as e:
             print(f"[watcher] error: {e}")
         await asyncio.sleep(2)
@@ -899,7 +900,7 @@ def api_memory(project: str | None = None) -> dict:
 
 @app.get("/api/events")
 async def api_events(request: Request) -> EventSourceResponse:
-    queue: asyncio.Queue = asyncio.Queue(maxsize=32)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=1)
     state.subscribers.add(queue)
 
     def heartbeat() -> dict:
