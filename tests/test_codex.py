@@ -142,13 +142,23 @@ class TestThreadItemRollout(unittest.TestCase):
                       if e["kind"] == "user_text"]
         self.assertEqual(user_texts, [REAL_PROMPT])
 
-    def test_pending_custom_tool_call_reads_as_busy(self):
-        # Rollout ends on an issued `exec` with no output yet, and was last
-        # written long enough ago that the mtime shortcut can't answer.
-        p = _write_rollout(ITEM_ROLLOUT_LINES[:-2])
-        self.assertEqual(
-            codex._infer_codex_status(_card_tail(p),
-                                      mtime=time.time() - 600), "busy")
+    def test_a_turn_is_busy_until_it_completes(self):
+        # Past a progress message the model can think for minutes with nothing
+        # written; that is still the turn, not a finished reply to read.
+        def turn(kind):
+            return {"type": "event_msg", "payload": {"type": kind, "turn_id": "t"}}
+
+        p = _write_rollout([turn("task_started"), *ITEM_ROLLOUT_LINES])
+        os.utime(p, (time.time() - 600,) * 2)
+        self.assertTrue(codex.turn_open(p))
+        for end in ("task_complete", "turn_aborted"):
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(turn(end)) + "\n")
+            self.assertFalse(codex.turn_open(p))
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(turn("task_started")) + "\n")
+            self.assertTrue(codex.turn_open(p))
+        self.assertFalse(codex.turn_open(_write_rollout(ITEM_ROLLOUT_LINES[:1])))
 
     def test_goal_injection_with_attributes_is_not_a_prompt(self):
         injected = [l for l in ITEM_ROLLOUT_LINES
@@ -270,6 +280,24 @@ class TestRolloutFdSelection(unittest.TestCase):
 
     def test_missing_fd_dir_returns_none(self):
         self.assertIsNone(codex._newest_rollout_in_fd_dir("/proc/0/fd", "codex-sessions"))
+
+
+class TestUnwrittenThread(unittest.TestCase):
+    def test_a_thread_before_its_first_turn_is_named_by_its_lock(self):
+        # Codex takes a thread's writer lock when it starts the thread and writes
+        # the rollout only with the first turn. The first prompt is sent in
+        # between; the session it is filed under (sentlog) must be the rollout's.
+        home = scratch_dir()
+        fds, locks = home / "fd", home / "thread-writer-locks"
+        fds.mkdir()
+        locks.mkdir()
+        unwritten = lambda: codex._unwritten_thread(str(fds), str(home / "sessions"))
+        self.assertEqual(unwritten(), "")
+        for fd, sid in (("62", "01a27c58-22ce-71a1-820e-dce0b9fb567d"),
+                        ("63", "01a27c59-dec9-72b2-a169-e04482be6a46")):
+            (locks / f"{sid}.lock").touch()
+            (fds / fd).symlink_to(locks / f"{sid}.lock")
+        self.assertEqual(unwritten(), "01a27c59-dec9-72b2-a169-e04482be6a46")
 
 
 # Codex wraps API failures in task_complete.error.message as a JSON blob; the
