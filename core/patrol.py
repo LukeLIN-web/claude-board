@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .transcripts import memo_by_file, reversed_rows
+from .transcripts import ASK_MARK as ASK_MARK, asked_in, memo_by_file, reversed_rows
 
 IDLE_THRESHOLD = 300     # 5 min
 CLOSEABLE_THRESHOLD = 3600  # 1 hour
@@ -30,25 +30,6 @@ TRIAGE_PRIORITY = {
     "working": 3,
     "closeable": 4,
 }
-
-# A session that ends its turn on a choice only the person can make starts a line of
-# its last message with this, and says the question after it; the card then says the
-# question where a finished turn says its first line. It stays a finished turn — no red
-# bar, no notification (user 2026-11-22: shown on the card, never as a browser alert);
-# the answer goes in the send box like any prompt. (Claude's own picker,
-# AskUserQuestion, is a dialog and reads as waiting.)
-ASK_MARK = "【等 user 定】"
-
-
-def asked_in(text: str) -> str:
-    """What `text` asks the person, from its first line that starts with ASK_MARK,
-    or "" when it asks nothing."""
-    for line in (text or "").splitlines():
-        line = line.strip().lstrip("*#>- ").strip()
-        if line.startswith(ASK_MARK):
-            return line[len(ASK_MARK):].strip(" ：:*") or "等 user 定"
-    return ""
-
 
 def _triage(triage: str, reason: str, suggestion: str = "") -> dict:
     """A card's triage fields."""
@@ -142,7 +123,8 @@ def classify(window_dict: dict) -> dict:
     stop = info["stop_reason"]
 
     if stop == "end_turn" and info["asked"]:
-        return _triage("completed", f"在问：{info['asked'][:200]}", "在下面输入框回答")
+        return {**_triage("completed", f"在问：{info['asked'][:200]}", "在下面输入框回答"),
+                "awaiting_reply": True}
 
     if stop == "end_turn":
         summary = info["last_text"].split("\n")[0][:80]
@@ -169,6 +151,9 @@ def classify_idle(status: str, idle: int, task: str) -> dict:
     on — after the reason. Returns the card's triage fields, as classify does."""
     if status == "busy":
         return _triage("working", "正在工作")
+    if asked := asked_in(task):
+        return {**_triage("completed", f"在问：{asked[:200]}", "在下面输入框回答"),
+                "awaiting_reply": True}
     tail = f"。{task}" if task else ""
     if idle >= CLOSEABLE_THRESHOLD:
         return _triage("closeable", f"空闲 {IDLE}{tail}", "可以关闭")

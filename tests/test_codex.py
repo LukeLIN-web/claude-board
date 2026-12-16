@@ -41,6 +41,28 @@ REAL_PROMPT = "检查一下训练代码有没有问题."
 ASSISTANT_REPLY = "我会按代码审查处理…"
 
 
+class TestModelCatalog(unittest.TestCase):
+    def test_versioned_choices_follow_catalog_updates_and_hide_internal_models(self):
+        path = scratch_dir() / "models_cache.json"
+        path.write_text(json.dumps({"models": [
+            {"slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "visibility": "list"},
+            {"slug": "codex-auto-review", "visibility": "hide"},
+        ]}))
+        self.assertEqual(codex.model_options(path), [
+            {"value": "model:gpt-6.2-astra", "label": "GPT-6.2-Astra"}])
+        path.write_text(json.dumps({"models": [
+            {"slug": "gpt-6.3-astra", "visibility": "list"},
+        ]}))
+        self.assertEqual(codex.model_options(path), [
+            {"value": "model:gpt-6.3-astra", "label": "gpt-6.3-astra"}])
+
+    def test_missing_or_incomplete_catalog_does_not_break_cards(self):
+        path = scratch_dir() / "models_cache.json"
+        self.assertEqual(codex.model_options(path), [])
+        path.write_text('{"models":')
+        self.assertEqual(codex.model_options(path), [])
+
+
 def _card_tail(path):
     """What a live card reads of the rollout at `path` each tick."""
     return list(codex._records(path, codex._CARD_TAIL))

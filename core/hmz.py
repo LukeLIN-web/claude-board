@@ -59,7 +59,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import codex, hmzwire, patrol, tmux, transcripts
+from . import codex, hmzwire, patrol, sentlog, tmux, transcripts
 from .sessions import (HOME_BASE, Window, _cwd_to_project_slug, _cwd_visible, _pid_alive,
                        _proc_cwd, _proc_start_ms, _ps_tty, proc_environ, proc_table)
 from .textcap import MESSAGE_CHARS, cap_text
@@ -751,6 +751,9 @@ def hmz_window_dicts() -> list[dict]:
             "model_source": "transcript" if models else "",
             **_spending(epic, events, _price_list(w.pid)),
         })
+        d["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
+            w.session_id, hmz_timeline(epic, limit=2000, since_ms=cleared)))
+                             if epic and d["triage"] in ("completed", "closeable") else "")
         out.append(d)
     return out
 
