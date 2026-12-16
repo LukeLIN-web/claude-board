@@ -1,6 +1,7 @@
 """Tests for process-first detection of live `claude` sessions that have not yet
 written a ~/.claude/sessions/<pid>.json file (fresh spawns / resume picker)."""
 import os
+import subprocess
 import unittest
 from unittest import mock
 
@@ -95,6 +96,57 @@ class ProcTableTests(unittest.TestCase):
             sessions.shell_descendant_counts([1])
             sessions.proc_table(max_age=0)
         self.assertEqual(ps.call_count, 2)
+
+    def test_command_lines_only_read_for_terminal_processes(self):
+        _fresh_proc_table(self)
+        metadata = (b"python 10 1 D ?\n"
+                    b"claude 20 1 Sl+ pts/3\n"
+                    b"bash 30 20 S pts/3\n")
+        argv = (b"claude 20 1 Sl+ pts/3 claude --resume abc\n"
+                b"bash 30 20 S pts/3 bash worker.sh\n")
+        with mock.patch("core.sessions.subprocess.check_output",
+                        side_effect=[metadata, argv]) as ps:
+            table = sessions.proc_table()
+            self.assertIs(sessions.proc_table(), table)
+        self.assertNotIn("args=", ps.call_args_list[0].args[0][-1])
+        self.assertEqual(ps.call_args_list[1].args[0][2], "20,30")
+        self.assertEqual(table[10], sessions.Proc(1, "D", "?", "python", ""))
+        self.assertEqual(table[20].tty, "pts/3")
+        self.assertEqual(table[20].args, "claude --resume abc")
+        self.assertEqual(table[30].args, "bash worker.sh")
+
+    def test_argv_timeout_keeps_fresh_tty_and_process_state(self):
+        _fresh_proc_table(self)
+        sessions._proc_cache = (float("-inf"), {
+            20: sessions.Proc(1, "D", "pts/9", "claude", "claude --resume old"),
+            99: sessions.Proc(1, "D", "pts/8", "bash", "bash old.sh"),
+        })
+        with mock.patch("core.sessions.subprocess.check_output", side_effect=[
+            b"claude 20 1 Sl+ pts/3\n",
+            subprocess.TimeoutExpired("ps", 5),
+        ]):
+            table = sessions.proc_table()
+        self.assertEqual(table, {20: sessions.Proc(1, "Sl+", "pts/3", "claude", "")})
+        self.assertEqual(sessions._ps_tty(table[20].tty), "/dev/pts/3")
+        # Missing args must not be guessed from comm: it might be `claude -p`.
+        self.assertIsNone(sessions._parse_claude_proc(table[20].args))
+
+    def test_argv_from_changed_process_is_not_attached(self):
+        _fresh_proc_table(self)
+        with mock.patch("core.sessions.subprocess.check_output", side_effect=[
+            b"claude 20 1 Sl+ pts/3\n",
+            b"bash 20 1 S pts/9 bash worker.sh\n",
+        ]):
+            self.assertEqual(sessions.proc_table()[20].args, "")
+
+    def test_cache_age_starts_when_scan_finishes(self):
+        _fresh_proc_table(self)
+        with mock.patch("core.sessions.time.monotonic", side_effect=[10, 14, 14.1]), \
+             mock.patch("core.sessions.subprocess.check_output",
+                        return_value=b"bash 1 0 S ?\n") as ps:
+            first = sessions.proc_table()
+            self.assertIs(sessions.proc_table(), first)
+        self.assertEqual(ps.call_count, 1)
 
 
 @unittest.skipUnless(os.path.isdir("/proc"), "process-first detection is Linux-only")

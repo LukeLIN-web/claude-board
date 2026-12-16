@@ -223,7 +223,7 @@ class Proc(NamedTuple):
     stat: str   # raw ps STAT; its first letter is the scheduler state ('D' == uninterruptible sleep)
     tty: str    # controlling terminal, e.g. "pts/3"; "?" (Linux) / "??" (macOS) for none
     comm: str   # process name — what counts as a shell
-    args: str   # the whole command line
+    args: str   # terminal process's command line; empty when not read
 
 
 # ucomm leads because it is the one column besides args that can hold spaces
@@ -231,10 +231,10 @@ class Proc(NamedTuple):
 # line — so a row is split on the pid/ppid/STAT that follow the name. ucomm is
 # the process name: `comm` on Linux, while macOS's `comm` is the executable's
 # path, which ps cuts to 16 characters anywhere but the last column.
-_PS_FORMAT = "ucomm=,pid=,ppid=,stat=,tty=,args="
+_PS_FORMAT = "ucomm=,pid=,ppid=,stat=,tty="
 _PS_ROW = re.compile(r"^(.*?)\s+(\d+)\s+(\d+)\s+([A-Z]\S*)\s+(\S+)(?:\s+(.*))?$")
 
-# One `ps` pass serves every reader of the process table in a tick — process-
+# One process snapshot serves every reader of the process table in a tick — process-
 # first Claude, Codex and hmz discovery, the cards' ttys, the shell counts —
 # where each used to fork its own `ps -e` (~55 ms apiece on a busy host). The
 # 2s watcher tick reads it fresh; whatever else runs within the second shares it.
@@ -250,9 +250,15 @@ def _clear_caches() -> None:
 
 
 def proc_table(max_age: float = _PROC_TTL) -> dict[int, Proc]:
-    """{pid: Proc} for every process, in ps order, from one `ps` call; {} on any
-    failure (e.g. `ps` unavailable). A table read within `max_age` seconds is
-    reused; it is shared, so callers must not change it."""
+    """Fresh process metadata, with command lines for terminal processes.
+
+    Reading another process's argv can block in access_remote_vm, so never ask
+    for every background job's command line just to find a card's tty. Read metadata first; if the terminal-only argv pass fails,
+    that metadata still stands. Unread argv stays empty, so discovery cannot
+    mistake a headless agent for an interactive one. No stale process state
+    is carried across scans.
+    A table read within `max_age` seconds is shared; callers must not change it.
+    """
     global _proc_cache
     now = time.monotonic()
     ts, table = _proc_cache
@@ -270,9 +276,29 @@ def proc_table(max_age: float = _PROC_TTL) -> dict[int, Proc]:
         m = _PS_ROW.match(line)
         if m:
             comm, pid, ppid, stat, tty, args = m.groups()
+            comm = comm.strip().rsplit("/", 1)[-1]
             table[int(pid)] = Proc(int(ppid), stat, tty,
-                                   comm.strip().rsplit("/", 1)[-1], args or "")
-    _proc_cache = (now, table)
+                                   comm, args or "")
+    terminal_pids = [str(pid) for pid, p in table.items() if _ps_tty(p.tty)]
+    if terminal_pids:
+        try:
+            out = subprocess.check_output(
+                ["ps", "-p", ",".join(terminal_pids), "-o", _PS_FORMAT + ",args="],
+                stderr=subprocess.DEVNULL, timeout=5,
+            ).decode("utf-8", "replace")
+        except Exception:
+            out = ""
+        for line in out.splitlines():
+            m = _PS_ROW.match(line)
+            if not m:
+                continue
+            comm, pid, ppid, stat, tty, args = m.groups()
+            p = table.get(int(pid))
+            # A process can exit between passes. Only attach argv to the
+            # matching metadata, and never discover extra pids in this pass.
+            if p and (p.ppid, p.tty, p.comm) == (int(ppid), tty, comm.strip().rsplit("/", 1)[-1]):
+                table[int(pid)] = p._replace(args=args or "")
+    _proc_cache = (time.monotonic(), table)
     return table
 
 
@@ -407,7 +433,7 @@ def mount_hung(pids: list[int]) -> dict[int, list[tuple[float, str, str]]]:
             if cur in table and (cur == pid or table[cur].stat.startswith("D")):
                 got = _mount_blocked_since(cur, boot)
                 if got is not None and now - got[0] >= MOUNT_HUNG_AFTER:
-                    stuck.append((got[0], table[cur].args, got[1]))
+                    stuck.append((got[0], table[cur].args or table[cur].comm, got[1]))
         if stuck:
             out[pid] = sorted(stuck)
     return out
@@ -449,73 +475,73 @@ def _load_session_file(path: Path) -> Optional[dict]:
     return data
 
 
+def _filed_window(path: Path, include_dead: bool = False) -> Optional[Window]:
+    data = _load_session_file(path)
+    if not data:
+        return None
+
+    cwd = data.get("cwd", "")
+    # Machine-local visibility filter (CLAUDE_FLEET_CWD_INCLUDE/EXCLUDE).
+    if not _cwd_visible(cwd):
+        return None
+
+    pid = int(data["pid"])
+    alive = _pid_alive(pid)
+    if not alive and not include_dead:
+        return None
+
+    session_id = data.get("sessionId", "")
+    hidden = _is_hidden_cwd(cwd)
+    slug = _cwd_to_project_slug(cwd)
+    transcript = PROJECTS_DIR / slug / f"{session_id}.jsonl"
+
+    # Card-ordering anchor: pin a live session to its immutable process start
+    # time, the SAME value list_claude_proc_windows seeds before the session
+    # file exists. A fresh spawn is first carded process-first (proc start),
+    # then from its file once written — if those two clocks disagree the card
+    # jumps slots on that handoff. Claude's recorded `startedAt` ≈ proc start
+    # for a clean launch but is the ORIGINAL session time on `--resume`, hours
+    # off; proc start keeps the card put either way. Dead/historical windows
+    # have no /proc, so fall back to the file's startedAt. Codex pins the same
+    # way (core/codex.py). started_at is never displayed; besides the sort,
+    # it bounds which /clears the card's background work is read across.
+    started_at = (_proc_start_ms(pid) if alive else 0) or int(
+        data.get("startedAt", 0))
+
+    return Window(
+        pid=pid,
+        session_id=session_id,
+        cwd=cwd,
+        project_name=os.path.basename(cwd) or cwd,
+        project_slug=slug,
+        name=data.get("name"),
+        status=data.get("status", "unknown"),
+        waiting_for=data.get("waitingFor"),
+        started_at=started_at,
+        # `.slock` agent sub-sessions only write `startedAt` (no
+        # `updatedAt` heartbeat); fall back so idle isn't computed
+        # from the epoch (which renders as ~494593h ago).
+        updated_at=int(data.get("updatedAt") or data.get("startedAt", 0)),
+        version=str(data.get("version", "")),
+        tty=None,
+        transcript_path=str(transcript) if transcript.exists() else None,
+        alive=alive,
+        hidden=hidden,
+    )
+
+
 def list_windows(include_dead: bool = False) -> list[Window]:
     if not SESSIONS_DIR.exists():
         return []
-
-    windows: list[Window] = []
     table = proc_table()
-
-    for f in SESSIONS_DIR.glob("*.json"):
-        # Skip the legacy `session-{ts}.json` files (no pid).
-        if f.name.startswith("session-"):
+    windows = []
+    for path in SESSIONS_DIR.glob("*.json"):
+        if path.name.startswith("session-"):
             continue
-        data = _load_session_file(f)
-        if not data:
-            continue
-
-        cwd = data.get("cwd", "")
-        # Machine-local visibility filter (CLAUDE_FLEET_CWD_INCLUDE/EXCLUDE).
-        if not _cwd_visible(cwd):
-            continue
-
-        pid = int(data["pid"])
-        alive = _pid_alive(pid)
-        if not alive and not include_dead:
-            continue
-
-        session_id = data.get("sessionId", "")
-        hidden = _is_hidden_cwd(cwd)
-        slug = _cwd_to_project_slug(cwd)
-        transcript = PROJECTS_DIR / slug / f"{session_id}.jsonl"
-
-        # Card-ordering anchor: pin a live session to its immutable process start
-        # time, the SAME value list_claude_proc_windows seeds before the session
-        # file exists. A fresh spawn is first carded process-first (proc start),
-        # then from its file once written — if those two clocks disagree the card
-        # jumps slots on that handoff. Claude's recorded `startedAt` ≈ proc start
-        # for a clean launch but is the ORIGINAL session time on `--resume`, hours
-        # off; proc start keeps the card put either way. Dead/historical windows
-        # have no /proc, so fall back to the file's startedAt. Codex pins the same
-        # way (core/codex.py). started_at is never displayed; besides the sort,
-        # it bounds which /clears the card's background work is read across.
-        started_at = (_proc_start_ms(pid) if alive else 0) or int(
-            data.get("startedAt", 0))
-
-        windows.append(
-            Window(
-                pid=pid,
-                session_id=session_id,
-                cwd=cwd,
-                project_name=os.path.basename(cwd) or cwd,
-                project_slug=slug,
-                name=data.get("name"),
-                status=data.get("status", "unknown"),
-                waiting_for=data.get("waitingFor"),
-                started_at=started_at,
-                # `.slock` agent sub-sessions only write `startedAt` (no
-                # `updatedAt` heartbeat); fall back so idle isn't computed
-                # from the epoch (which renders as ~494593h ago).
-                updated_at=int(data.get("updatedAt") or data.get("startedAt", 0)),
-                version=str(data.get("version", "")),
-                tty=_ps_tty(table[pid].tty) if alive and pid in table else None,
-                transcript_path=str(transcript) if transcript.exists() else None,
-                alive=alive,
-                hidden=hidden,
-            )
-        )
-
-    # Newest activity first.
+        w = _filed_window(path, include_dead)
+        if w is not None:
+            w.tty = _ps_tty(table[w.pid].tty) if w.alive and w.pid in table else None
+            windows.append(w)
     windows.sort(key=lambda w: (-w.updated_at, w.pid))
     return windows
 
@@ -789,6 +815,22 @@ def _all_windows() -> Iterator[Window]:
 
 
 def find_window(pid: int) -> Optional[Window]:
+    # A card already names its pid. Resolve its native record directly rather
+    # than scanning every process's argv (one unrelated job can stall ps).
+    path = SESSIONS_DIR / f"{pid}.json"
+    if path.exists():
+        w = _filed_window(path)
+        if w is None or w.pid != pid:
+            return None
+        try:
+            raw = subprocess.check_output(
+                ["ps", "-p", str(pid), "-o", "tty="],
+                stderr=subprocess.DEVNULL, timeout=5,
+            ).decode().strip()
+        except (OSError, subprocess.SubprocessError):
+            raw = ""
+        w.tty = _ps_tty(raw)
+        return w
     return next((w for w in _all_windows() if w.pid == pid), None)
 
 
