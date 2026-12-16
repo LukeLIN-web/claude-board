@@ -40,10 +40,6 @@ from .sessions import (
 CODEX_HOME = HOME_BASE / ".codex"
 CODEX_SESSIONS_DIR = CODEX_HOME / "sessions"
 
-# A rollout written within this window means the agent is actively producing
-# output right now, regardless of what the last parsed event type was.
-_BUSY_MTIME_WINDOW = 5.0
-
 # Installed skills can be built-ins, user skills, or cached plugin skills.
 _SKILL_PATH_RE = re.compile(
     r'/\.(?:claude|codex|agents)/(?:skills/|plugins/[^\s\'"`]+/skills/)'
@@ -510,6 +506,31 @@ class _ContextUsed:
 context_used = transcripts.fold_by_file(_ContextUsed)
 
 
+class _TurnOpen:
+    """Whether a turn is running. Codex opens every turn with event_msg
+    task_started and closes it with task_complete, or turn_aborted when it is
+    interrupted; the model thinking between two tool calls, or after a progress
+    message, writes nothing for a while and is still mid-turn."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    def step(self, d: dict) -> None:
+        if d.get("type") != "event_msg":
+            return
+        kind = (d.get("payload") or {}).get("type")
+        if kind == "task_started":
+            self.open = True
+        elif kind in ("task_complete", "turn_aborted"):
+            self.open = False
+
+    def result(self) -> bool:
+        return self.open
+
+
+turn_open = transcripts.fold_by_file(_TurnOpen)
+
+
 def live_timeline(w: Window, limit: int) -> dict:
     """A live Codex card's timeline: its `events` from the clear on (see
     mark_cleared), and the skills and memory its rollout touched."""
@@ -585,37 +606,6 @@ def _last_turn_error(events: list[dict], since_ms: int = 0) -> Optional[str]:
     return None
 
 
-def _infer_codex_status(events: list[dict], mtime: float) -> str:
-    """busy | idle, inferred from the last substantive rollout event + mtime.
-
-    Codex rollouts carry no explicit status field, so we look at the last
-    meaningful event of the tail `events` (its last 60 records), skipping
-    `token_count` telemetry noise:
-      - a trailing tool call (a tool was issued, output pending) → busy
-      - a rollout touched within the last few seconds → busy (actively writing)
-      - otherwise → idle
-
-    Newer Codex issues shell commands as `custom_tool_call`, so a session parked
-    on a long `exec` reads as busy there too — not idle with a pending command.
-    """
-    if (time.time() - mtime) < _BUSY_MTIME_WINDOW:
-        return "busy"
-    last_kind = ""
-    for d in events[-60:]:
-        t = d.get("type", "")
-        payload = d.get("payload") or {}
-        if t == "event_msg" and payload.get("type") == "token_count":
-            continue  # telemetry; not a real activity signal
-        if t == "response_item":
-            it = payload.get("type", "")
-            if it in ("function_call", "function_call_output", "message",
-                      "custom_tool_call", "custom_tool_call_output"):
-                last_kind = it
-        elif t == "event_msg":
-            last_kind = "event_" + str(payload.get("role") or payload.get("type") or "")
-    return "busy" if last_kind in ("function_call", "custom_tool_call") else "idle"
-
-
 def _is_subagent_rollout(path: str) -> bool:
     """Whether this rollout belongs to a subagent thread rather than the user's.
 
@@ -655,16 +645,7 @@ def _newest_rollout_in_fd_dir(fd_dir: str, sessions_marker: str) -> Optional[str
     best: Optional[str] = None
     best_mtime = -1.0
     best_is_sub = True          # any user thread outranks any subagent thread
-    try:
-        names = os.listdir(fd_dir)
-    except Exception:
-        return None
-    for n in names:
-        fd_path = os.path.join(fd_dir, n)
-        try:
-            target = os.readlink(fd_path)
-        except Exception:
-            continue
+    for fd_path, target in _fd_targets(fd_dir):
         if "rollout-" in target and target.endswith(".jsonl") and sessions_marker in target:
             try:
                 mtime = os.stat(fd_path).st_mtime
@@ -674,6 +655,37 @@ def _newest_rollout_in_fd_dir(fd_dir: str, sessions_marker: str) -> Optional[str
             if (not is_sub, mtime) > (not best_is_sub, best_mtime):
                 best, best_mtime, best_is_sub = target, mtime, is_sub
     return best
+
+
+def _fd_targets(fd_dir: str) -> Iterator[tuple[str, str]]:
+    """Each open fd in `fd_dir` (a /proc/<pid>/fd) with the path it points at."""
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return
+    for n in names:
+        fd_path = os.path.join(fd_dir, n)
+        try:
+            yield fd_path, os.readlink(fd_path)
+        except OSError:
+            continue
+
+
+def _locked_thread(target: str, sessions_marker: str) -> str:
+    """The thread whose writer lock `target` is, or "". Codex takes the lock when
+    it starts a thread, before the thread's first turn writes its rollout."""
+    path = Path(target)
+    if path.parent == Path(sessions_marker).parent / "thread-writer-locks" and path.suffix == ".lock":
+        return path.stem
+    return ""
+
+
+def _unwritten_thread(fd_dir: str, sessions_marker: str) -> str:
+    """The newest thread the process at `fd_dir` holds the lock of, or "" — for
+    a card with no rollout yet, the session its first prompt goes to. Thread ids
+    are UUIDv7, so the newest is the greatest."""
+    return max((t for _, target in _fd_targets(fd_dir)
+                if (t := _locked_thread(target, sessions_marker))), default="")
 
 
 def _rollout_fd(pid: int) -> Optional[str]:
@@ -818,16 +830,20 @@ def _discover() -> list[tuple[Window, list[dict]]]:
             except Exception:
                 mtime = None
             events = list(_records(rp, _CARD_TAIL))
-            status = _infer_codex_status(events, mtime) if mtime else "idle"
+            status = "busy" if turn_open(rp) else "idle"
             updated_at = int(mtime * 1000) if mtime else started_at
             session_id = meta.get("id", rp.stem)
             version = str(meta.get("cli_version", ""))
             transcript = str(rp)
         else:
-            # Just launched: no rollout yet. Show the card anyway, keyed by pid.
+            # No turn has run on its thread yet, so no rollout: show the card
+            # anyway, under its thread's id, so what the board sends it now is
+            # filed where the rollout will be (sentlog). Keyed by pid only until
+            # Codex has made the thread.
             status = "idle"
             updated_at = started_at
-            session_id = f"codex-{card_pid}"
+            session_id = max((_unwritten_thread(f"/proc/{pid}/fd", str(CODEX_SESSIONS_DIR))
+                              for pid in pids), default="") or f"codex-{card_pid}"
             version = ""
             transcript = None
 
