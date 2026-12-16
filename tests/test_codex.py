@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from core import codex, sessions, transcripts
-from tests.helpers import scratch_dir, write_jsonl
+from tests.helpers import codex_rollout, scratch_dir, write_jsonl
 
 
 # A minimal rollout mirroring the on-disk event ordering of a real session:
@@ -298,6 +298,64 @@ class TestUnwrittenThread(unittest.TestCase):
             (locks / f"{sid}.lock").touch()
             (fds / fd).symlink_to(locks / f"{sid}.lock")
         self.assertEqual(unwritten(), "01a27c59-dec9-72b2-a169-e04482be6a46")
+
+
+class TestWriterLockDiscovery(unittest.TestCase):
+    """Idle Codex can close its JSONL while retaining the thread writer lock."""
+
+    def setUp(self):
+        self.home = scratch_dir()
+        self.root = self.home / "sessions"
+        self.fds = self.home / "fd"
+        self.fds.mkdir()
+        patch = mock.patch.object(codex, "CODEX_SESSIONS_DIR", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def lock(self, sid, fd="62"):
+        path = self.home / "thread-writer-locks" / f"{sid}.lock"
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        (self.fds / fd).symlink_to(path)
+
+    def discover(self):
+        return codex._newest_rollout_in_fd_dir(str(self.fds), str(self.root))
+
+    def test_closed_rollout_is_found_by_the_open_lock_only(self):
+        own = codex_rollout(self.root, "own-thread", "/tmp/proj", ROLLOUT_LINES[2:])
+        other = codex_rollout(self.root, "other-thread", "/tmp/proj")
+        os.utime(other, (2_000_000_000, 2_000_000_000))
+        self.lock("own-thread")
+        self.assertEqual(self.discover(), str(own))
+        self.assertEqual(codex._extract_first_user_input(own), REAL_PROMPT)
+        # An old lock file on disk does not identify a running session.
+        (self.fds / "62").unlink()
+        self.assertIsNone(self.discover())
+
+    def test_lock_before_first_rollout_does_not_guess_another_session(self):
+        codex_rollout(self.root, "other-thread", "/tmp/proj")
+        self.lock("new-thread")
+        self.assertIsNone(self.discover())
+        own = codex_rollout(self.root, "new-thread", "/tmp/proj")
+        self.assertEqual(self.discover(), str(own))
+
+
+    def test_parent_lock_outranks_an_open_subagent_rollout(self):
+        own = codex_rollout(self.root, "parent", "/tmp/proj")
+        child = write_jsonl([{"type": "session_meta", "payload": {
+            "id": "child", "parent_thread_id": "parent"}}], self.root / "rollout-child.jsonl")
+        os.utime(child, (2_000_000_000, 2_000_000_000))
+        (self.fds / "53").symlink_to(child)
+        self.lock("parent")
+        self.assertEqual(self.discover(), str(own))
+
+    def test_lock_follows_new_history_pages(self):
+        old = codex_rollout(self.root, "thread", "/tmp/proj")
+        os.utime(old, (1000, 1000))
+        self.lock("thread")
+        self.assertEqual(self.discover(), str(old))
+        new = codex_rollout(self.root, "thread", "/tmp/proj", page="next")
+        self.assertEqual(self.discover(), str(new))
 
 
 # Codex wraps API failures in task_complete.error.message as a JSON blob; the

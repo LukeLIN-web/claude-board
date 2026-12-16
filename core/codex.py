@@ -3,8 +3,8 @@
 Also discovers *live* Codex TUI sessions from running processes so they can be
 rendered as dashboard cards alongside Claude Code windows. Codex doesn't write a
 pid-keyed session file the way Claude does, but a running interactive session
-holds its `rollout-*.jsonl` transcript open as a file descriptor — so we map
-process -> session via /proc/<pid>/fd (Linux only; degrades to nothing else).
+holds its rollout or thread writer lock open — so we map process -> session
+via /proc/<pid>/fd (Linux only; degrades to nothing else).
 """
 from __future__ import annotations
 
@@ -626,7 +626,12 @@ def _is_subagent_rollout(path: str) -> bool:
 
 
 def _newest_rollout_in_fd_dir(fd_dir: str, sessions_marker: str) -> Optional[str]:
-    """The most recently written rollout JSONL among the fds open in `fd_dir`.
+    """The newest user rollout identified by open JSONL or thread-writer fds.
+
+    Codex can close the JSONL between writes while keeping its thread writer
+    lock open. That lock names the exact thread, whose newest history page is
+    resolved by find_rollout, just as in the archive. A lock file merely left
+    on disk is not evidence of a live session.
 
     A codex TUI that runs a turn to completion and then continues opens a *new*
     rollout while keeping the finished one's fd open — so a single process can
@@ -646,9 +651,15 @@ def _newest_rollout_in_fd_dir(fd_dir: str, sessions_marker: str) -> Optional[str
     best_mtime = -1.0
     best_is_sub = True          # any user thread outranks any subagent thread
     for fd_path, target in _fd_targets(fd_dir):
+        stat_path = fd_path
+        if thread := _locked_thread(target, sessions_marker):
+            rollout = find_rollout(thread)
+            if rollout is None:
+                continue
+            target = stat_path = str(rollout)
         if "rollout-" in target and target.endswith(".jsonl") and sessions_marker in target:
             try:
-                mtime = os.stat(fd_path).st_mtime
+                mtime = os.stat(stat_path).st_mtime
             except Exception:
                 mtime = 0.0
             is_sub = _is_subagent_rollout(target)
@@ -691,11 +702,9 @@ def _unwritten_thread(fd_dir: str, sessions_marker: str) -> str:
 def _rollout_fd(pid: int) -> Optional[str]:
     """The codex rollout JSONL this pid is currently writing, or None.
 
-    A running interactive codex session keeps its transcript fd open; the
-    background `mcp-server`/`app-server` codex processes do not, so this check
-    naturally selects only real user-facing sessions. When a process holds more
-    than one rollout fd (a finished turn, its live continuation, a subagent's
-    thread), the newest *user* thread wins — see _newest_rollout_in_fd_dir.
+    Read its open transcripts and thread writer locks. When several threads
+    share the process, the newest user thread wins — see
+    _newest_rollout_in_fd_dir. Interactive processes are selected by _discover.
     """
     return _newest_rollout_in_fd_dir(f"/proc/{pid}/fd", str(CODEX_SESSIONS_DIR))
 
@@ -786,7 +795,7 @@ def _discover() -> list[tuple[Window, list[dict]]]:
     windows: list[tuple[Window, list[dict]]] = []
     seen: set[int] = set()
     for tty, pids in by_tty.items():
-        # The inner binary holds the rollout fd once a turn has happened.
+        # The inner binary holds the rollout or its thread writer lock.
         rollout = None
         fd_pid = None
         for pid in pids:
