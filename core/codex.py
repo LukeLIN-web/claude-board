@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from . import patrol, transcripts
+from . import patrol, sentlog, transcripts
 from .textcap import GOAL_CHARS, MESSAGE_CHARS, TOOL_ARG_CHARS, TOOL_RESULT_CHARS, cap_text
 from .sessions import (
     HOME_BASE,
@@ -39,6 +39,17 @@ from .sessions import (
 
 CODEX_HOME = HOME_BASE / ".codex"
 CODEX_SESSIONS_DIR = CODEX_HOME / "sessions"
+
+
+@transcripts.memo_by_file
+def model_options(path: Path) -> list[dict]:
+    """Use this host's Codex catalog so versioned models stay up to date."""
+    try:
+        models = json.loads(path.read_text()).get("models", [])
+        return [{"value": "model:" + m["slug"], "label": m.get("display_name") or m["slug"]}
+                for m in models if m.get("visibility") == "list" and m.get("slug")]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 # Installed skills can be built-ins, user skills, or cached plugin skills.
 _SKILL_PATH_RE = re.compile(
@@ -911,6 +922,10 @@ def codex_window_dicts() -> list[dict]:
             "effort": activity.get("effort", ""),
             "model_label": " ".join(x for x in (activity.get("model", ""), activity.get("effort", "")) if x),
             "model_source": "transcript" if activity.get("model") else "",
+            "model_options": model_options(CODEX_HOME / "models_cache.json"),
         })
+        d["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
+            w.session_id, codex_timeline(tp, limit=2000, since_ms=since)))
+                             if tp and d["triage"] in ("completed", "closeable") else "")
         out.append(d)
     return out

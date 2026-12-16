@@ -219,6 +219,9 @@ def _local_snapshot() -> dict:
         # After background_tasks, not before: that list is how patrol tells a
         # session waiting on background work from one waiting on a person.
         w.update(patrol.classify(w))
+        w["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
+            w.get("session_id"), transcripts.timeline(tp, limit=2000)))
+                             if tp and w["triage"] in ("completed", "closeable") else "")
         # Queued prompts: reliable dashboard-sent items (reconciled against the
         # transcript) plus best-effort TUI-typed items scraped from the pane.
         # A queue only exists while the session is working, which also bounds
@@ -553,6 +556,7 @@ def _timeline(w, pid: int, limit: int) -> dict:
         }
     # Who sent each line the board typed in; a line without one was typed at the terminal.
     tl["events"] = sentlog.label(w.session_id, tl.get("events") or [])
+    tl["reply_cursor"] = transcripts.reply_cursor(tl["events"])
     return tl
 
 

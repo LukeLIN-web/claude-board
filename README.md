@@ -49,6 +49,17 @@ busy/idle flag:
 | 🔵 completed | finished its turn and idle |
 | ⚪ closeable | completed and idle for a long while |
 
+Switch from **全部会话** (all sessions) to **待处理** (inbox) for requests,
+stalled or failed tasks, and completed replies you haven't read. Reading a
+request does not dismiss it; it stays until the session no longer needs you.
+
+**完成未读** marks an unread completed reply. Reach the end of its loaded
+timeline to mark it read, or click **标为已读**. Only replies to a person's prompt
+or replies explicitly marked **【等 user 定】** count as unread. Automatic reports
+and replies to other agents do not. A new qualifying reply becomes unread again.
+Read receipts and the selected view persist in this browser, separately
+for each machine, agent and session; they do not sync between devices.
+
 ### Search
 
 ripgrep over every Claude and Codex transcript, not just titles; each hit shows

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import re
@@ -155,6 +156,52 @@ def event(ts: str, kind: str, text: str = "", *, role: str,
     for the sources that build their own (Codex, hmz, OpenCode, /btw)."""
     return {"ts": ts, "kind": kind, "text": text, "tool": tool, "role": role,
             "extra": {} if extra is None else extra}
+
+
+# A line starting with this marks a choice only the user can make. Patrol shows
+# the question on the card as a completed turn, without a red bar or browser alert
+# (user 2026-11-22); read receipts recognize the same request.
+ASK_MARK = "【等 user 定】"
+
+
+def asked_in(text: str) -> str:
+    """The explicit question addressed to the user, or an empty string."""
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("*#>- ").strip()
+        if line.startswith(ASK_MARK):
+            return line[len(ASK_MARK):].strip(" ：:*") or "等 user 定"
+    return ""
+
+
+def reply_cursor(events: list[dict]) -> str:
+    """Identity of the latest reply that answers or explicitly asks the user.
+
+    Automatic turns and replies to other agents need no read receipt. Skill
+    context is not a new prompt; system-triggered turns are. A new typed prompt
+    retires the previous reply. Cards and timelines use the same rule.
+    """
+    reply = None
+    for ev in reversed(events):
+        text = (ev.get("text") or "").strip()
+        if ev.get("kind") == "assistant_text" and text and reply is None:
+            reply = ev
+            if asked_in(text):
+                break
+        if ev.get("kind") == "user_text" and text:
+            extra = ev.get("extra") or {}
+            if extra.get("pending"):
+                continue
+            if extra.get("meta"):
+                if reply is not None and extra.get("prompt_source") == "system":
+                    return ""
+                continue
+            if reply is None or extra.get("by", "") not in ("", "web"):
+                return ""
+            break
+    else:
+        return ""  # No user prompt or explicit question in the loaded events.
+    payload = json.dumps([reply.get("ts", ""), reply["text"].strip()], ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 # Room for every live card plus the recent sessions the History index enriches
@@ -507,6 +554,8 @@ def _user_text_event(ts: str, raw: str, meta: bool, **extra) -> TurnEvent:
     """
     if meta:
         extra["meta"] = True
+    if raw.lstrip().startswith("<task-notification>"):
+        extra["prompt_source"] = "system"
     return TurnEvent(
         ts, "user_text",
         cap_text(clean_user_text(raw), META_CHARS if meta else MESSAGE_CHARS),
@@ -514,12 +563,14 @@ def _user_text_event(ts: str, raw: str, meta: bool, **extra) -> TurnEvent:
     )
 
 
-def _flatten_user(msg: dict, ts: str, is_meta: bool = False) -> list[TurnEvent]:
+def _flatten_user(msg: dict, ts: str, is_meta: bool = False,
+                  prompt_source: str = "") -> list[TurnEvent]:
     out: list[TurnEvent] = []
     content = msg.get("content") or []
 
     def user_row(raw: str) -> TurnEvent:
-        return _user_text_event(ts, raw, is_meta or is_injected_text(raw))
+        extra = {"prompt_source": prompt_source} if prompt_source else {}
+        return _user_text_event(ts, raw, is_meta or is_injected_text(raw), **extra)
 
     if isinstance(content, str):
         out.append(user_row(content))
@@ -874,7 +925,7 @@ def _normalize(d: dict) -> list[TurnEvent]:
         return _flatten_assistant(msg, ts)
     if t == "user":
         # The markers sit on the envelope, not on `message`.
-        return _flatten_user(msg, ts, is_injected_user_row(d))
+        return _flatten_user(msg, ts, is_injected_user_row(d), d.get("promptSource", ""))
     if t == "attachment":
         return _flatten_queued_prompt(d)
     if t == "system" and d.get("subtype") == "away_summary":

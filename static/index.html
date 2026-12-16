@@ -19,11 +19,15 @@
   .triage-stalled { background-color: #f59e0b; }
   .triage-completed { background-color: #3b82f6; }
   .triage-closeable { background-color: #9ca3af; }
+  .platform-badge { display: inline-flex; align-items: center; flex-shrink: 0; vertical-align: middle; }
+  .platform-badge svg { display: block; width: 20px; height: 20px; }
   pre { white-space: pre-wrap; word-break: break-all; }
   .toast-enter { animation: slideIn .3s ease-out; }
   @keyframes slideIn { from{transform:translateY(1rem);opacity:0} to{transform:translateY(0);opacity:1} }
   /* As many 18rem columns as fit, at most four. */
   .card-grid { --cp: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(18rem, 100%), 25% - 1rem), 1fr)); }
+  .inbox-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; align-items: start; }
+  .inbox-groups .card-grid { grid-template-columns: minmax(0, 1fr); }
   /* A timeline open on a wide screen: cards and history on the left, the timeline pinned on the right. */
   @media (min-width: 1024px) {
     .split { display: grid; grid-template-columns: clamp(18rem, 34%, 38rem) 1fr;
@@ -34,6 +38,7 @@
     .split .split-head { top: 0; }
     .split .split-hide { display: none; }
     .split .card-grid { --cp: .625rem; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr)); }
+    .split .inbox-groups, .split .inbox-groups .card-grid { grid-template-columns: minmax(0, 1fr); }
     .split .split-pins { overflow-y: auto; }
     .split .split-fill { flex: 1; min-height: max(12rem, 50%); max-height: none; }
   }
@@ -41,6 +46,12 @@
 </head>
 
 <body class="bg-gray-50 text-gray-900 min-h-screen" x-data="fleet()" x-init="init()" x-cloak>
+
+<!-- Agent marks from Lobe Icons (MIT); see docs/licenses/lobe-icons.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <symbol id="platform-claude" viewBox="0 0 24 24"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"></path></symbol>
+  <symbol id="platform-codex" viewBox="0 0 24 24"><path d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z" fill="#fff"></path><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="url(#platform-codex-gradient)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="platform-codex-gradient" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"></stop><stop offset=".5" stop-color="#7A9DFF"></stop><stop offset="1" stop-color="#3941FF"></stop></linearGradient></defs></symbol>
+</svg>
 
 <!-- A live session's action row, in scope of `w`: on its card and in the pinned timeline header. -->
 <template id="tpl-session-actions">
@@ -107,6 +118,14 @@
         x-init="new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $el.offsetHeight + 'px')).observe($el)">
   <div class="flex flex-wrap items-center gap-2">
     <h1 class="text-base font-bold tracking-tight">Claude Fleet</h1>
+    <nav class="inline-flex rounded-lg border border-gray-200 p-0.5 text-xs" aria-label="会话视图">
+      <button @click="setBoardView('all')" :aria-pressed="boardView === 'all'"
+              class="rounded-md px-2 py-1" :class="boardView === 'all' ? 'bg-gray-100 text-gray-900 font-medium' : 'text-gray-500 hover:bg-gray-50'">全部会话</button>
+      <button @click="setBoardView('inbox')" :aria-pressed="boardView === 'inbox'"
+              class="rounded-md px-2 py-1" :class="boardView === 'inbox' ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-500 hover:bg-gray-50'">
+        待处理 <span class="tabular-nums" x-text="inboxCount"></span>
+      </button>
+    </nav>
     <div class="flex flex-wrap gap-1 text-xs">
       <!-- The busy / waiting / idle counts and the machine chips below are hidden for now (`hidden`). -->
       <span class="hidden bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full cursor-pointer hover:bg-emerald-200"
@@ -317,7 +336,7 @@
            @keydown.enter="doSearch()"
            class="border rounded-lg px-2 py-0.5 text-xs w-48 focus:outline-none focus:ring-2 focus:ring-blue-400">
     <button @click="doSearch()" class="text-gray-400 hover:text-gray-700 text-xs">Search</button>
-    <select x-model="statusFilter" class="border rounded-lg px-1 py-0.5 text-xs bg-white">
+    <select x-show="boardView === 'all'" x-model="statusFilter" class="border rounded-lg px-1 py-0.5 text-xs bg-white">
       <option value="">All</option>
       <option value="working">working</option>
       <option value="waiting_perm">waiting</option>
@@ -368,9 +387,7 @@
               <div class="py-1 border-b border-gray-100 last:border-0 cursor-pointer hover:bg-blue-50 px-1 rounded"
                    @click="openHistoryTimeline(row.session_id); showSkills = false">
                 <div class="flex items-center gap-1">
-                  <span class="text-[9px] px-1 rounded text-white shrink-0"
-                        :class="platformClass(row.platform)"
-                        x-text="row.platform"></span>
+                  <span class="platform-badge" x-html="platformBadge(row.platform)"></span>
                   <span class="text-gray-700 truncate flex-1" x-text="row.title"></span>
                   <span class="text-[10px] text-gray-500 shrink-0 font-mono">
                     <span x-show="row.invoke" class="text-amber-600" x-text="row.invoke+'i'"></span>
@@ -426,9 +443,7 @@
                     <div class="py-1 cursor-pointer hover:bg-blue-50 px-1 rounded text-[11px]"
                          @click="openHistoryTimeline(row.session_id); showMemory = false">
                       <div class="flex items-center gap-1">
-                        <span class="text-[9px] px-1 rounded text-white shrink-0"
-                              :class="platformClass(row.platform)"
-                              x-text="row.platform"></span>
+                        <span class="platform-badge" x-html="platformBadge(row.platform)"></span>
                         <span class="text-gray-700 truncate flex-1" x-text="row.title"></span>
                         <span class="font-mono text-[10px] shrink-0">
                           <span x-show="row.reads" class="text-sky-600" x-text="'↓'+row.reads"></span>
@@ -467,9 +482,7 @@
         <div class="py-2 text-sm cursor-pointer hover:bg-gray-50"
              @click="openTimelineForSession(hit.session_id)">
           <div class="flex items-center gap-2 text-xs text-gray-500">
-            <span class="px-1 rounded text-white text-[10px]"
-                  :class="platformClass(hit.platform)"
-                  x-text="hit.platform"></span>
+            <span class="platform-badge" x-html="platformBadge(hit.platform)"></span>
             <span x-text="fmtDateTimeET(hit.ts)" :title="hit.ts || ''"></span>
             <span class="bg-gray-100 rounded px-1" x-text="hit.project_slug?.slice(0,30)"></span>
           </div>
@@ -492,23 +505,29 @@
 
   <!-- Cards, the timeline and history; the .split rules in <style> lay them side by side. -->
   <div :class="timelineOpen && 'split'">
-  <!-- ===== Window cards, one group per repo ===== -->
-  <div class="space-y-4">
-    <template x-for="g in repoGroups" :key="g.name">
+  <!-- The same cards in repo groups or the attention inbox. -->
+  <div :class="boardView === 'inbox' ? 'inbox-groups' : 'space-y-4'">
+    <div x-show="boardView === 'inbox' && !inboxCount" role="status"
+         class="rounded-xl border border-dashed border-gray-300 p-8 text-center text-sm text-gray-500">
+      暂无待处理会话
+      <p class="mt-1 text-xs">需要回应、需要检查和完成未读的会话会显示在这里。</p>
+    </div>
+    <template x-for="g in cardGroups" :key="boardView + ':' + g.name">
       <section>
-        <button class="flex items-center gap-2 mb-2 text-sm hover:text-gray-900" @click="toggleRepo(g.name)">
-          <span class="text-gray-400 w-3" x-text="collapsedRepos[g.name] ? '▸' : '▾'"></span>
+        <button class="flex items-center gap-2 mb-2 text-sm hover:text-gray-900" @click="toggleRepo(g.name)"
+                :disabled="boardView === 'inbox'">
+          <span x-show="boardView === 'all'" class="text-gray-400 w-3" x-text="collapsedRepos[g.name] ? '▸' : '▾'"></span>
           <span class="font-semibold text-gray-700" x-text="g.name"></span>
           <span class="text-xs text-gray-400" x-text="g.windows.length"></span>
           <!-- Collapsed, the group still shows each card's status. -->
-          <span class="flex flex-wrap gap-1" x-show="collapsedRepos[g.name]">
+          <span class="flex flex-wrap gap-1" x-show="boardView === 'all' && collapsedRepos[g.name]">
             <template x-for="w in g.windows" :key="w.key">
               <span class="inline-block w-2 h-2 rounded-full" :class="'triage-' + w.triage"
                     :title="cardTitle(w)"></span>
             </template>
           </span>
         </button>
-        <div class="card-grid gap-4" x-show="!collapsedRepos[g.name]">
+        <div class="card-grid gap-4" x-show="boardView === 'inbox' || !collapsedRepos[g.name]">
           <template x-for="w in g.windows" :key="w.key">
             <div class="bg-white rounded-xl shadow-sm border hover:shadow-md transition cursor-pointer relative"
                  :class="{ 'ring-2 ring-red-400': needsYou(w), 'ring-2 ring-blue-400': expandedKey === w.key,
@@ -518,9 +537,7 @@
                 <div class="flex items-center gap-2 mb-1">
                   <span class="inline-block w-3 h-3 rounded-full shrink-0" :class="'triage-' + w.triage"></span>
                   <span class="font-semibold text-sm truncate" x-text="groupTitle(w)" :title="cardTitle(w)"></span>
-                  <span class="text-[10px] text-white px-1.5 rounded-full shrink-0 font-medium"
-                        :class="platformClass(w.platform)"
-                        x-text="w.platform === 'codex' || w.platform === 'hmz' ? w.platform : 'cc'"></span>
+                  <span class="platform-badge" x-html="platformBadge(w.platform)"></span>
                   <span class="text-[10px] px-1.5 rounded-full text-white shrink-0" :class="'triage-' + w.triage"
                         x-text="w.triage"></span>
                   <span x-show="hosts.length > 1"
@@ -529,6 +546,12 @@
                         x-text="w.host"></span>
                 </div>
                 <div class="text-xs text-gray-500 truncate" x-text="w.cwd"></div>
+                <div x-show="isUnread(w)" class="flex items-center gap-2 mt-1 text-xs text-blue-600">
+                  <span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-500" aria-hidden="true"></span>
+                  <span>完成未读</span>
+                  <button @click.stop="markRead(w)" class="ml-auto hover:underline"
+                          title="将这条回复标为已读；记录保存在当前浏览器">标为已读</button>
+                </div>
               </div>
               <div class="px-[var(--cp)] pb-2 text-xs space-y-1">
                 <!-- The GPUs (host:index) this session's processes are on, from the
@@ -581,14 +604,9 @@
                   <span x-text="w.loop?.text"></span>
                 </div>
                 <!-- Skill tags -->
-                <div class="flex gap-1 flex-wrap" x-show="w.skills_used?.length || w.memory_ops?.length">
+                <div class="flex gap-1 flex-wrap" x-show="w.skills_used?.length">
                   <template x-for="sk in (w.skills_used||[])" :key="sk">
                     <span class="bg-purple-50 text-purple-600 text-[10px] px-1.5 rounded" x-text="sk"></span>
-                  </template>
-                  <template x-for="m in (w.memory_ops||[])" :key="m.name+m.operation">
-                    <span class="text-[10px] px-1.5 rounded"
-                          :class="memOpClass(m.operation)"
-                          x-text="(m.operation === 'read' ? '↓' : '↑') + m.name"></span>
                   </template>
                 </div>
                 <!-- Prompts queued for this session (📥 sent from dashboard · ⌨️ typed in TUI) -->
@@ -646,7 +664,7 @@
               <div class="px-[var(--cp)] pb-[var(--cp)] pt-1 flex gap-2 flex-wrap" @click.stop>
                 <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
                 <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
-                <div class="flex items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
+                <div class="flex flex-wrap items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
                      x-show="w.triage === 'waiting_perm' && tmuxAvailable">
                   <!-- A startup gate (GATES) is a dialog whose options carry no
                        numbers, so it gets its own question and its own button text:
@@ -671,7 +689,7 @@
                          placeholder="Send a prompt…  (Shift+Enter to send · Enter for newline)"
                          @keydown.enter.shift.prevent="sendPrompt(w.key)"
                          :disabled="!!promptSending[w.key]"
-                         class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
+                         class="text-sm leading-snug border border-gray-200 rounded px-3 py-2 flex-1 min-w-0 resize-y min-h-[4.5rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
                   <button @click="sendPrompt(w.key)" :disabled="!!promptSending[w.key]"
                           class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
                     <span x-text="promptSending[w.key] ? 'Sending…' : 'Send'"></span></button>
@@ -687,6 +705,9 @@
   <!-- ===== Timeline panel ===== -->
   <div x-ref="timelinePanel"
        x-show="timelineOpen"
+       @scroll.debounce.100ms="markTimelineRead()"
+       @scroll.window.debounce.100ms="markTimelineRead()"
+       @visibilitychange.document="markTimelineRead()"
        @copy="copyAsPlainText($event)"
        class="split-detail mt-6 bg-white rounded-xl shadow border p-4">
     <!-- Sticks below the floating bars so its buttons stay in reach while scrolling the timeline. -->
@@ -698,9 +719,7 @@
           <span class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
                 :title="'runs on ' + w.host" x-text="w.host"></span>
         </template>
-        <span x-show="timelineData?.platform && timelineData.platform !== 'claude'"
-              class="text-[10px] text-white px-1.5 rounded" :class="platformClass(timelineData?.platform)"
-              x-text="timelineData?.platform"></span>
+        <span class="platform-badge" x-html="platformBadge(timelineData?.platform)"></span>
       </h2>
       <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
         <div class="flex items-center gap-2 flex-wrap mr-auto ml-3"
@@ -888,8 +907,8 @@
         </template>
       </div>
     </div>
-    <!-- Skill/Memory summary (clickable: show what the skill loaded / the memory file) -->
-    <div class="mb-3 flex flex-wrap gap-2 text-xs"
+    <!-- Skill/Memory summary, hidden along with the header's Skills / Memory buttons. -->
+    <div class="hidden mb-3 flex flex-wrap gap-2 text-xs"
          x-show="timelineData?.skills_used?.length || timelineData?.memory_ops?.length">
       <template x-for="sk in (timelineData?.skills_used||[])" :key="'s'+sk">
         <span class="bg-purple-100 text-purple-700 px-2 py-0.5 rounded transition"
@@ -929,9 +948,12 @@
            x-text="memoryDetail?.content || '(loading...)'"></pre>
     </div>
     <!-- Why the list below is empty, when the backend knows (an hmz with no run yet). -->
+    <div x-show="timelineStatus" role="status" class="mb-3 text-sm text-gray-500"
+         x-text="timelineStatus"></div>
     <div x-show="timelineData?.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600"
          x-text="timelineData?.note || ''"></div>
-    <div class="split-fill space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList">
+    <div class="split-fill space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList"
+         @scroll.debounce.100ms="markTimelineRead()">
       <!-- Only the newest `timelineWindow` events are rendered; older ones load
            on demand so a 1000-event session doesn't re-render in full on every poll. -->
       <div class="text-center pb-1" x-show="hiddenEventCount > 0">
@@ -1069,6 +1091,8 @@
           </template>
         </div>
       </template>
+      <div x-ref="timelineEnd" class="h-px" aria-hidden="true"
+           x-init="new IntersectionObserver(entries => { if (entries[0].isIntersecting) markTimelineRead(); }).observe($el)"></div>
     </div>
     <!-- Send a prompt into this live session's tmux pane. Below the events and stuck
          to the screen's bottom, so a phone reading the timeline never scrolls up for it. -->
@@ -1078,7 +1102,7 @@
                 placeholder="Send a prompt to this session…  (Shift+Enter to send · Enter for newline)"
                 @keydown.enter.shift.prevent="sendPrompt(expandedKey)"
                 :disabled="!!promptSending[expandedKey]"
-                class="text-sm leading-snug border border-gray-200 rounded px-3 py-1.5 flex-1 resize-y min-h-[3.25rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
+                class="text-sm leading-snug border border-gray-200 rounded px-3 py-1.5 flex-1 min-w-0 resize-y min-h-[3.25rem] focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"></textarea>
       <button @click="sendPrompt(expandedKey)" :disabled="!!promptSending[expandedKey]"
               class="text-sm border border-emerald-200 text-emerald-600 px-4 py-2 rounded hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-wait self-stretch shrink-0">
         <span x-text="promptSending[expandedKey] ? 'Sending…' : 'Send'"></span></button>
@@ -1111,9 +1135,7 @@
                 :class="s.is_alive ? 'bg-emerald-500' : 'bg-gray-300'"></span>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
-              <span class="px-1 rounded text-white text-[10px]"
-                    :class="platformClass(s.platform)"
-                    x-text="s.platform || 'claude'"></span>
+              <span class="platform-badge" x-html="platformBadge(s.platform)"></span>
               <span class="font-medium text-gray-800 truncate" x-text="s.first_input?.slice(0,80) || s.session_id.slice(0,8)"></span>
             </div>
             <div class="flex items-center gap-3 text-xs text-gray-400 mt-0.5 flex-wrap">
@@ -1287,6 +1309,8 @@ function fleet() {
     _snapshotAgeAt: Date.now(),
     counts: { total: 0, busy: 0, waiting: 0, idle: 0 },
     statusFilter: '',
+    boardView: 'all',
+    readReplies: {},
     // Browser notifications (notifyChanges): on in this browser, and each card's last triage.
     notifyOn: false,
     _triageSeen: null,
@@ -1311,6 +1335,8 @@ function fleet() {
     // new activity (e.g. the assistant replied) and auto-refresh the timeline.
     expandedUpdatedAt: null,
     timelineData: null,
+    timelineStatus: '',
+    _timelineVersion: 0,
     // How many trailing timeline events to actually render. A long session has
     // 1000+ events and the poller replaces timelineData every few seconds, so
     // rendering the whole list means rebuilding every row on each refresh —
@@ -1516,11 +1542,13 @@ function fleet() {
     },
 
     get waitingWindows() {
-      return this.windows.filter(needsYou);
+      return this.windows.filter(w => !w.hidden && needsYou(w));
+    },
+    get visibleWindows() {
+      return this.windows.filter(w => !w.hidden && (!this.hostFilter || w.host === this.hostFilter));
     },
     get filteredWindows() {
-      let base = this.windows.filter(w => !w.hidden);
-      if (this.hostFilter) base = base.filter(w => w.host === this.hostFilter);
+      const base = this.visibleWindows;
       const list = this.statusFilter
         ? base.filter(w => this.statusFilter === 'waiting_perm' ? needsYou(w) : w.triage === this.statusFilter)
         : base;
@@ -1533,12 +1561,66 @@ function fleet() {
       return Object.keys(groups).sort((a, b) => a.localeCompare(b))
         .map((name) => ({ name, windows: groups[name] }));
     },
+    inboxGroup(w) {
+      if (needsYou(w) || w.awaiting_reply) return '需要回应';
+      if (w.triage === 'stalled' || w.last_error) return '需要检查';
+      if (this.isUnread(w)) return '完成未读';
+      return '';
+    },
+    get inboxCount() {
+      return this.visibleWindows.filter(w => this.inboxGroup(w)).length;
+    },
+    get cardGroups() {
+      if (this.boardView === 'all') return this.repoGroups;
+      const windows = this.visibleWindows.slice().sort(byStartedAt);
+      return ['需要回应', '需要检查', '完成未读']
+        .map(name => ({ name, windows: windows.filter(w => this.inboxGroup(w) === name) }))
+        .filter(g => g.windows.length);
+    },
+    setBoardView(view) {
+      this.boardView = view;
+      try { localStorage.setItem('fleet_view', view); } catch (e) {}
+    },
+    readKey(w) {
+      return JSON.stringify([w.host || '', w.platform || 'claude', w.session_id]);
+    },
+    isUnread(w) {
+      return !!w.session_id && !!w.reply_cursor && ['completed', 'closeable'].includes(w.triage)
+        && this.readReplies[this.readKey(w)] !== w.reply_cursor;
+    },
+    markRead(w) {
+      if (!this.isUnread(w)) return;
+      this.readReplies[this.readKey(w)] = w.reply_cursor;
+      try { localStorage.setItem('fleet_read_replies', JSON.stringify(this.readReplies)); } catch (e) {}
+    },
+    restoreReadReplies(raw) {
+      try {
+        const saved = JSON.parse(raw || '{}');
+        this.readReplies = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+      } catch (e) { this.readReplies = {}; }
+    },
+    // Only a successfully loaded, current reply actually reached on screen is read.
+    // Opening a loading panel, a background tab or an older scroll position isn't enough.
+    markTimelineRead() {
+      if (!this.timelineOpen || this.timelineStatus || document.hidden) return;
+      const w = this.windows.find(w => w.key === this.expandedKey);
+      if (!w || !this.isUnread(w) || w.peer_stale || this.timelineData?.session_id !== w.session_id
+          || this.timelineData?.reply_cursor !== w.reply_cursor) return;
+      const end = this.$refs.timelineEnd;
+      if (!end || !end.getClientRects().length) return;
+      const r = end.getBoundingClientRect();
+      const bounds = [this.$refs.eventsList, this.$refs.timelinePanel].map(e => e.getBoundingClientRect());
+      if (r.top < Math.max(0, ...bounds.map(b => b.top))
+          || r.bottom > Math.min(window.innerHeight, ...bounds.map(b => b.bottom))) return;
+      this.markRead(w);
+    },
     cardTitle(w) {
       return w.name || w.first_input || w.project_name;
     },
     // Under its repo's group header a card drops the repo name its title starts with.
     groupTitle(w) {
       const t = this.cardTitle(w), p = w.project_name + '-';
+      if (this.boardView === 'inbox') return t;
       return t.startsWith(p) && t.length > p.length ? t.slice(p.length) : t;
     },
     get timelineOpen() {
@@ -1579,6 +1661,13 @@ function fleet() {
     },
 
     init() {
+      try {
+        this.restoreReadReplies(localStorage.getItem('fleet_read_replies'));
+        this.boardView = localStorage.getItem('fleet_view') === 'inbox' ? 'inbox' : 'all';
+      } catch (e) {}
+      window.addEventListener('storage', e => {
+        if (e.key === 'fleet_read_replies' || e.key === null) this.restoreReadReplies(e.newValue);
+      });
       try {
         this.notifyOn = localStorage.getItem('fleet_notify') === '1'
           && typeof Notification !== 'undefined' && Notification.permission === 'granted';
@@ -1790,6 +1879,7 @@ function fleet() {
           this.refreshTimeline();
         }
       }
+      this.$nextTick(() => this.markTimelineRead());
     },
 
     // Re-fetch the open live timeline, one request per card at a time. The
@@ -1804,11 +1894,11 @@ function fleet() {
       if (key === null) return Promise.resolve();
       const out = this._timelineFetch;
       if (out && out.key === key) { out.again = true; return out.done; }
-      const f = { key, again: false };
-      f.done = this._loadTimeline(key).finally(() => {
+      const f = { key, again: false, controller: new AbortController() };
+      f.done = this._loadTimeline(key, f.controller.signal).finally(() => {
         // Compared by promise: Alpine hands back the object behind a proxy.
         if (this._timelineFetch?.done === f.done) this._timelineFetch = null;
-        if (f.again && this.expandedKey === key) this.refreshTimeline();
+        if (!f.controller.signal.aborted && f.again && this.expandedKey === key) this.refreshTimeline();
       });
       this._timelineFetch = f;
       return f.done;
@@ -1817,17 +1907,18 @@ function fleet() {
     // Fetch `key`'s timeline and redraw it in place, preserving the user's
     // scroll: only snap to the bottom if they were already near it (so reading
     // older events isn't interrupted, but new replies stay visible by default).
-    async _loadTimeline(key) {
+    async _loadTimeline(key, signal) {
       try {
-        const r = await fetch(`/api/windows/${key}/timeline`);
-        if (!r.ok) return;
+        const r = await fetch(`/api/windows/${key}/timeline`, { signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const txt = await r.text();
-        if (this.expandedKey !== key) return; // user navigated away mid-fetch
+        if (signal.aborted || this.expandedKey !== key) return;
+        this.timelineStatus = '';
         // Skip the re-render when nothing changed — the poller calls this every
         // few seconds, and reassigning would flicker the list and fight scroll.
         // Compared as the raw response: no need to parse a timeline only to
         // find it unchanged.
-        if (txt === this._timelineSig) return;
+        if (txt === this._timelineSig) { this.$nextTick(() => this.markTimelineRead()); return; }
         // Where the reader is scrolled, taken before the new rows go in.
         const el = this.$refs.eventsList;
         const stick = !el || (el.scrollHeight - el.scrollTop - el.clientHeight) < 60;
@@ -1836,9 +1927,14 @@ function fleet() {
         if (stick) {
           this.$nextTick(() => {
             const e = this.$refs.eventsList; if (e) e.scrollTop = e.scrollHeight;
+            this.markTimelineRead();
           });
         }
-      } catch (e) { /* transient fetch error; next poll retries */ }
+      } catch (e) {
+        if (!signal.aborted && this.expandedKey === key) {
+          this.timelineStatus = '加载失败，正在重试…';
+        }
+      }
     },
 
     // Widen the rendered window backwards, keeping the reader's position: rows
@@ -1854,10 +1950,16 @@ function fleet() {
       });
     },
 
-    // Badge colour for a session's platform, the same on cards, the timeline,
-    // history, search and the Skills/Memory session lists.
-    platformClass(p) {
-      return { codex: 'bg-green-500', hmz: 'bg-violet-500', opencode: 'bg-orange-500' }[p] || 'bg-blue-500';
+    // One platform mark across cards, timeline, history, search and session lists.
+    platformBadge(p) {
+      p = p || 'claude';
+      if (p === 'claude' || p === 'codex') {
+        const name = p === 'claude' ? 'Claude Code' : 'Codex';
+        return `<svg role="img" aria-label="${name}" viewBox="0 0 24 24"><title>${name}</title><use href="#platform-${p}"></use></svg>`;
+      }
+      const color = { hmz: 'bg-violet-500', opencode: 'bg-orange-500' }[p] || 'bg-gray-500';
+      const name = String(p).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `<span class="px-1 rounded text-white text-[10px] ${color}">${name}</span>`;
     },
     // The timeline header's context readout: tokens in, out of the window when known.
     contextLabel(c) {
@@ -1960,13 +2062,9 @@ function fleet() {
       return String(ts).slice(0, 10);
     },
 
-    // POST a JSON body to an API action with one automatic retry on a transient
-    // network failure (the fetch rejects before any response — what the user
-    // sees as "TypeError: Failed to fetch", e.g. the worker briefly restarting
-    // or a momentary connection blip). Always resolves to the parsed response
-    // body; on a hard network failure after the retry it returns a normalized
-    // { ok:false, error, netError:true } so callers show "couldn't reach the
-    // server" instead of leaking a raw TypeError or a misleading server message.
+    // POST an action once. A network failure leaves its outcome unknown: the
+    // server may have acted before the connection broke. Return a normalized
+    // error without replaying an action that could send a prompt twice.
     // One case never resolves at all: a 401 from the password gate, which the
     // fetch wrapper at the top of this script turns into a navigation to
     // /login. Callers with a `finally` that clears a spinner won't run it —
@@ -1977,32 +2075,26 @@ function fleet() {
         opts.headers = { 'Content-Type': 'application/json' };
         opts.body = JSON.stringify(body);
       }
-      for (let attempt = 0; attempt < 2; attempt++) {
-        let r;
-        try {
-          r = await fetch(url, opts);
-        } catch (e) {
-          // Request never reached the server. Retry once after a short pause;
-          // give up only if the retry also fails to connect.
-          if (attempt === 0) { await new Promise((res) => setTimeout(res, 400)); continue; }
-          return { ok: false, error: 'could not reach the server — is it still running?', netError: true };
-        }
-        let payload;
-        try {
-          payload = await r.json();
-        } catch {
-          return { ok: false, error: `server returned a non-JSON response (HTTP ${r.status})` };
-        }
-        // A refusal answers with FastAPI's {"detail": …} and no `ok`, so every
-        // caller would render it as a bare "Spawn failed:" with no reason. Give
-        // it the action shape the buttons expect — the same normalization
-        // peers.forward already does for a peer's refusal.
-        if (!r.ok) {
-          const detail = payload && payload.detail;
-          return { ok: false, error: typeof detail === 'string' && detail ? detail : `HTTP ${r.status}` };
-        }
-        return payload;
+      let r;
+      try {
+        r = await fetch(url, opts);
+      } catch (e) {
+        // A lost response doesn't mean the action didn't run. Repeating a POST
+        // can send the same prompt twice; leave reconciliation to the user.
+        return { ok: false, error: 'connection lost; the action may have completed — check the session before retrying', netError: true };
       }
+      let payload;
+      try {
+        payload = await r.json();
+      } catch {
+        return { ok: false, error: `server returned a non-JSON response (HTTP ${r.status}); check the session before retrying` };
+      }
+      // Normalize FastAPI's {"detail": …} to the action shape buttons expect.
+      if (!r.ok) {
+        const detail = payload && payload.detail;
+        return { ok: false, error: typeof detail === 'string' && detail ? detail : `HTTP ${r.status}` };
+      }
+      return payload;
     },
 
     // GET an API read. Resolves to the parsed body, or null when the server
@@ -2147,12 +2239,11 @@ function fleet() {
     // Codex: its picker's models, and its reasoning levels as a second group —
     // the API takes either alone.
     claudeModels: ['Opus', 'Fable', 'Sonnet', 'Haiku'],
-    codexModels: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'],
     codexEfforts: ['low', 'medium', 'high', 'xhigh'],
     modelOptions(w) {
       if (w.platform === 'codex') {
         return [
-          ...this.codexModels.map(m => ({ value: 'model:' + m, label: m })),
+          ...(w.model_options || []),
           ...this.codexEfforts.map(e => ({ value: 'effort:' + e, label: 'effort: ' + e })),
         ];
       }
@@ -2160,7 +2251,8 @@ function fleet() {
     },
     modelTitle(w) {
       if (w.platform === 'codex') {
-        return (w.model_label ? 'On ' + w.model_label + ' (model, reasoning effort), per its status line. ' : '')
+        return (w.model_label ? 'On ' + w.model_label + ' (model, reasoning effort), per '
+          + (w.model_source === 'pane' ? 'its status line' : 'its last recorded turn') + '. ' : '')
           + 'Switch this session\'s model or reasoning effort, for this session only. A Codex without that option in its picker also saves the pick to ~/.codex/config.toml as the default for sessions started afterwards.';
       }
       return (w.model ? 'Running on ' + w.model + '. ' : (w.model_source === 'banner' ? 'On ' + w.model_label + ', per the banner it printed at startup / after /clear — it has not answered since. ' : ''))
@@ -2212,6 +2304,11 @@ function fleet() {
     // A different session is going into the timeline panel: drop the view
     // state that belonged to the last one.
     _resetTimeline() {
+      this._timelineFetch?.controller.abort();
+      this._timelineFetch = null;
+      this._timelineVersion++;
+      this.timelineData = null;
+      this.timelineStatus = '';
       this.planData = null;
       this.skillDetail = null;
       this.timelineWindow = 200; // fresh session: back to the trailing window
@@ -2240,12 +2337,14 @@ function fleet() {
       // Baseline the activity marker so the next bump (assistant reply, tool
       // call) triggers an auto-refresh via applySnapshot.
       this.expandedUpdatedAt = this.windows.find((w) => w.key === key)?.updated_at ?? null;
-      await this.refreshTimeline();
-      // Nothing rendered (the fetch failed): don't leave the last session's
-      // timeline, and its menu buttons, standing under this card's key. The
-      // poll keeps trying.
-      if (this.expandedKey === key && this._timelineSig === null) this.timelineData = null;
+      const w = this.windows.find((w) => w.key === key);
+      this.timelineData = { project_name: w?.project_name, session_id: w?.session_id,
+                            platform: w?.platform, events: [] };
+      this.timelineStatus = '加载中…';
       this._revealTimeline();
+      const version = this._timelineVersion;
+      await this.refreshTimeline();
+      if (version === this._timelineVersion) this._revealTimeline();
     },
 
     async openTimelineForSession(sessionId) {
@@ -2274,10 +2373,18 @@ function fleet() {
     },
 
     async openHistoryTimeline(sessionId) {
+      const live = this.windows.find(w => w.session_id === sessionId);
+      if (live) return this.toggleExpand(live.key);
       this._resetTimeline();
       this.expandedKey = null;
       this.expandedHistoryId = sessionId;
+      const version = this._timelineVersion;
+      this.timelineData = { session_id: sessionId, events: [] };
+      this.timelineStatus = '加载中…';
+      this._revealTimeline();
       const d = await this.apiGet(`/api/history/${sessionId}/timeline`);
+      if (version !== this._timelineVersion) return;
+      this.timelineStatus = '';
       if (d) {
         this.timelineData = d;
         this._revealTimeline();
