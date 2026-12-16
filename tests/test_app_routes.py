@@ -387,7 +387,7 @@ class SenderTests(unittest.TestCase):
     def test_a_peer_is_told_who_sent_it_not_the_board_that_passed_it_on(self):
         with mock.patch.object(appmod.peers, "is_peer", return_value=True), \
              mock.patch.object(appmod.peers, "forward_card", return_value={"ok": True}) as fwd:
-            appmod.api_window_prompt("nnmc99:4321", appmod.PromptBody(text="hi"), _request())
+            appmod.api_window_prompt("hostb:4321", appmod.PromptBody(text="hi"), _request())
         self.assertEqual(fwd.call_args.args[-1], {"text": "hi", "by": "web"})
 
 
