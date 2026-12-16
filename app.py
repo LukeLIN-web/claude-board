@@ -649,6 +649,7 @@ def _send_recorded(w, pid: int, text: str, by: str = "web") -> dict:
     """Type `text` into window `w`'s session and, if that worked, record it as
     sent from the dashboard — what the card's Queued list is built from
     (promptqueue) — and for whom (sentlog)."""
+    text = actions.prompt_text(text)
     # Stamp the send time before the keystrokes: send_prompt types, verifies the
     # composer and verifies the submit, which takes long enough that Claude's own
     # transcript row for the prompt can predate a post-send stamp (see record_sent).
