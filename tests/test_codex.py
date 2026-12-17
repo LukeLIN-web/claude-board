@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from core import codex, sessions, transcripts
+from core import codex, sentlog, sessions, transcripts
 from tests.helpers import codex_rollout, make_window, scratch_dir, write_jsonl
 
 
@@ -799,6 +799,21 @@ class TestCodexCardsFromProcesses(unittest.TestCase):
              mock.patch.object(codex.os, "readlink", return_value="/tmp/proj"):
             return {w.pid for w in codex.list_codex_windows()}
 
+    def test_a_card_is_named_by_its_threads_last_index_row(self):
+        # Codex titles a thread itself, and `/rename` appends a row: the last one is the name.
+        index = write_jsonl([{"id": "t-1", "thread_name": "Codex's own title"},
+                             {"id": "t-2", "thread_name": "another card"},
+                             {"id": "t-1", "thread_name": "proj-dispatcher"}])
+        table = {801: sessions.Proc(1, "Sl+", "pts/6", "codex", "codex")}
+        with mock.patch.object(codex, "SESSION_INDEX", index), \
+             mock.patch.object(codex, "proc_table", return_value=table), \
+             mock.patch.object(codex, "_pid_alive", return_value=True), \
+             mock.patch.object(codex, "_proc_start_ms", return_value=0), \
+             mock.patch.object(codex, "_rollout_fd", return_value=None), \
+             mock.patch.object(codex, "_unwritten_thread", return_value="t-1"), \
+             mock.patch.object(codex.os, "readlink", return_value="/tmp/proj"):
+            self.assertEqual([w.name for w in codex.list_codex_windows()], ["proj-dispatcher"])
+
     def test_an_editor_app_server_on_a_terminal_gets_no_card(self):
         # Only its having no tty kept it off the board.
         self.assertEqual(self._carded([(800, "pts/5", EDITOR_APP_SERVER),
@@ -809,3 +824,48 @@ class TestCodexCardsFromProcesses(unittest.TestCase):
         self.assertEqual(self._carded([(802, "pts/7", "codex exec the plan"),
                                        (803, "pts/8", "codex exec the plan")],
                                       argv={802: ["codex", "exec the plan"]}), {802})
+
+
+class TestTimerIsTheLoop(unittest.TestCase):
+    """Codex has no /loop: a script typing into the card on a timer is its loop."""
+
+    def setUp(self):
+        patch = mock.patch.object(sentlog, "_DIR", scratch_dir())
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.t0 = time.time() - 3600
+        sentlog.record("t-1", "todo dispatch", "todo-wake", ts=self.t0, every=1800)
+        sentlog.record("t-1", "看一下 #12", "web", ts=self.t0 + 60)
+
+    def loop(self, status, idle_from, now):
+        w = make_window(platform="codex", session_id="t-1", status=status,
+                        updated_at=int((self.t0 + idle_from) * 1000))
+        return sentlog.loop(w, now=self.t0 + now)
+
+    def test_the_timers_line_and_cadence(self):
+        self.assertEqual({k: v for k, v in self.loop("idle", 600, 900).items() if k != "ts"},
+                         {"text": "todo dispatch", "source": "sender", "by": "todo-wake",
+                          "cadence": "每 30 分钟"})
+
+    def test_gone_once_an_idle_card_is_past_the_timers_next_line(self):
+        self.assertIsNotNone(self.loop("idle", 600, 1800 + 500))
+        self.assertIsNone(self.loop("idle", 600, 1800 + 700))
+        # Idle since after the line was due: the timer had until then plus the grace.
+        self.assertIsNotNone(self.loop("idle", 3000, 3500))
+        # The timer waits for a busy card, however long its turn runs.
+        self.assertIsNotNone(self.loop("busy", 0, 9000))
+
+    def test_a_session_no_timer_typed_into_has_none(self):
+        sentlog.record("t-2", "todo dispatch", "api")
+        w = make_window(platform="codex", session_id="t-2", status="idle")
+        self.assertIsNone(sentlog.loop(w))
+
+    def test_on_the_card_and_its_timeline(self):
+        sentlog.record("t-1", "todo dispatch", "todo-wake", every=1800)
+        w = make_window(platform="codex", session_id="t-1", status="busy")
+        with mock.patch.object(codex, "_discover", return_value=[(w, [])]), \
+             mock.patch.object(codex, "session_goal", return_value=None):
+            card = codex.codex_window_dicts()[0]
+            timeline = codex.live_timeline(w, 2000)
+        self.assertEqual(card["loop"]["cadence"], "每 30 分钟")
+        self.assertEqual(timeline["loop"], card["loop"])

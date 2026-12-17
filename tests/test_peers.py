@@ -173,7 +173,7 @@ class RouteDispatchTests(_OnePeerTest):
         self.assertEqual(got, {"ok": True})
         local.assert_not_called()
         self.assertEqual(req.call_args[0][:3],
-                         ("http://127.0.0.1:7880/api/windows/42/prompt", "POST", {"text": "hi", "by": "web"}))
+                         ("http://127.0.0.1:7880/api/windows/42/prompt", "POST", {"text": "hi", "by": "web", "every": 0}))
 
     def test_local_key_never_leaves_the_host(self):
         with mock.patch.object(peers, "_request") as fwd, \

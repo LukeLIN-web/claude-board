@@ -39,6 +39,7 @@ from .sessions import (
 
 CODEX_HOME = HOME_BASE / ".codex"
 CODEX_SESSIONS_DIR = CODEX_HOME / "sessions"
+SESSION_INDEX = CODEX_HOME / "session_index.jsonl"
 
 
 @transcripts.memo_by_file
@@ -543,11 +544,30 @@ class _TurnOpen:
 turn_open = transcripts.fold_by_file(_TurnOpen)
 
 
+class _ThreadNames:
+    """Each thread's name, the card's name as a Claude session's is. A `/rename`,
+    or Codex titling the thread itself, appends a row to the session index; the
+    last row for an id is its name."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+
+    def step(self, d: dict) -> None:
+        if d.get("id") and d.get("thread_name"):
+            self.names[d["id"]] = d["thread_name"]
+
+    def result(self) -> dict[str, str]:
+        return dict(self.names)
+
+
+thread_names = transcripts.fold_by_file(_ThreadNames)
+
+
 def live_timeline(w: Window, limit: int) -> dict:
     """A live Codex card's events, skills and memory since its last clear."""
-    goal = session_goal(w.session_id)
+    goal, loop = session_goal(w.session_id), sentlog.loop(w)
     if not w.transcript_path:
-        return {"events": [], "goal": goal}
+        return {"events": [], "goal": goal, "loop": loop}
     since = cleared_at_ms(w.pid)
     activity = extract_codex_session_activity(w.transcript_path, since_ms=since)
     return {
@@ -555,6 +575,7 @@ def live_timeline(w: Window, limit: int) -> dict:
         "skills_used": activity["skills_used"],
         "memory_ops": activity["memory_ops"],
         "goal": goal,
+        "loop": loop,
         "context": context_used(w.transcript_path),
     }
 
@@ -788,6 +809,7 @@ def _discover() -> list[tuple[Window, list[dict]]]:
     if not Path("/proc").is_dir():
         return []
     table = proc_table()
+    names = thread_names(SESSION_INDEX)
 
     # Group interactive codex processes (launcher + inner binary) by their tty;
     # one foreground tty == one session.
@@ -874,7 +896,7 @@ def _discover() -> list[tuple[Window, list[dict]]]:
             cwd=cwd,
             project_name=os.path.basename(cwd) or (cwd or session_id),
             project_slug=_cwd_to_project_slug(cwd),
-            name=None,
+            name=names.get(session_id),
             status=status,
             waiting_for=None,
             started_at=started_at,
@@ -914,6 +936,8 @@ def codex_window_dicts() -> list[dict]:
             "skills_used": activity.get("skills_used", []),
             "memory_ops": activity.get("memory_ops", []),
             "background_tasks": [],
+            # Codex has no /loop: a dispatcher's timer is a script typing into it.
+            "loop": sentlog.loop(w),
             "queued": [],
             # What the last turn ran on, per the rollout. The card prefers the
             # pane's status line (app._local_snapshot), which also knows about a
