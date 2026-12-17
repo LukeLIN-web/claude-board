@@ -609,6 +609,8 @@ class PromptBody(BaseModel):
     # Who is sending it, shown on the line in the timeline (core/sentlog.py). A script
     # names itself; left out, the request says: `api` with the bearer token, else `web`.
     by: str = ""
+    # Seconds until the sender types into the session again, for one on a timer (sentlog.loop).
+    every: float = 0
 
 
 @app.post("/api/windows/create")
@@ -650,7 +652,7 @@ def api_usage(body: UsageBody) -> dict:
     return _on_host(body, "/api/usage", lambda: usage.read_usage(body.cli))
 
 
-def _send_recorded(w, pid: int, text: str, by: str = "web") -> dict:
+def _send_recorded(w, pid: int, text: str, by: str = "web", every: float = 0) -> dict:
     """Type `text` into window `w`'s session and, if that worked, record it as
     sent from the dashboard — what the card's Queued list is built from
     (promptqueue) — and for whom (sentlog)."""
@@ -662,7 +664,7 @@ def _send_recorded(w, pid: int, text: str, by: str = "web") -> dict:
     r = actions.send_prompt(w, text)
     if r.get("ok"):
         promptqueue.record_sent(pid, text, ts=sent_at)
-        sentlog.record(w.session_id, text, by, ts=sent_at)
+        sentlog.record(w.session_id, text, by, ts=sent_at, every=every)
     return r
 
 
@@ -672,7 +674,7 @@ def api_window_prompt(key: str, body: PromptBody, request: Request) -> dict:
     # the page or script that sent it.
     body.by = body.by or ("api" if request.headers.get("authorization") else "web")
     return _on_card(key, "POST", "prompt",
-                    lambda w, pid: _send_recorded(w, pid, body.text, body.by), body)
+                    lambda w, pid: _send_recorded(w, pid, body.text, body.by, body.every), body)
 
 
 @app.post("/api/windows/{key}/clear")

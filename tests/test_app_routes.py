@@ -329,6 +329,15 @@ class PromptRouteTests(unittest.TestCase):
         self.assertEqual(queue.call_args.args, (4321, "1. 乙 2. 乙"))
         self.assertEqual(log.call_args.args, (w.session_id, "1. 乙 2. 乙", "web"))
 
+    def test_a_timer_says_how_often_it_sends(self):
+        w = make_window(session_id="s-timer")
+        with mock.patch.object(appmod.sessions, "find_window", return_value=w), \
+             mock.patch.object(appmod.actions, "send_prompt", return_value={"ok": True}), \
+             mock.patch.object(appmod.sentlog, "record") as log:
+            appmod.api_window_prompt(4321, appmod.PromptBody(text="todo dispatch", by="todo-wake",
+                                                             every=1800), _request())
+        self.assertEqual(log.call_args.kwargs["every"], 1800)
+
     def test_dispatches_to_send_prompt(self):
         # The route now guards on a visible window before sending.
         w = make_window(session_id="s-dispatch")
@@ -388,7 +397,7 @@ class SenderTests(unittest.TestCase):
         with mock.patch.object(appmod.peers, "is_peer", return_value=True), \
              mock.patch.object(appmod.peers, "forward_card", return_value={"ok": True}) as fwd:
             appmod.api_window_prompt("hostb:4321", appmod.PromptBody(text="hi"), _request())
-        self.assertEqual(fwd.call_args.args[-1], {"text": "hi", "by": "web"})
+        self.assertEqual(fwd.call_args.args[-1], {"text": "hi", "by": "web", "every": 0})
 
 
 class BtwDismissRouteTests(unittest.TestCase):

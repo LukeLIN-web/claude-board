@@ -2159,6 +2159,7 @@ function fleet() {
       if (!loop) return '';
       if (loop.source === 'cron') return 'CronCreate 注册的定时循环';
       if (loop.source === 'wakeup') return 'ScheduleWakeup 自定节奏循环';
+      if (loop.source === 'sender') return `会话外的 ${loop.by} 定时打入这一行 · 时间是最近一次`;
       return '发起过 /loop · 还没看到它排期';
     },
 
