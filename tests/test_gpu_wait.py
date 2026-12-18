@@ -40,6 +40,15 @@ def locks(tmp_path, monkeypatch):
     os.makedirs(gpu_wait.LOCK_DIR)
 
 
+@pytest.fixture(autouse=True)
+def calm_memory(tmp_path, monkeypatch):
+    """The box under test reads as not stalled on memory, whatever the real one does."""
+    psi = tmp_path / "pressure_memory"
+    psi.write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+    monkeypatch.setattr(gpu_wait, "MEM_PSI", str(psi))
+    return psi
+
+
 @pytest.fixture
 def pipes():
     """``life()``: a pipe's read end for claim holders to read, as gpu_wait makes one for its
@@ -64,7 +73,7 @@ def cli(tmp_path, locks):
     script = tmp_path / "gpu_wait_cli.py"
     script.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_wait\n"
                       f"gpu_wait.LOCK_DIR = {gpu_wait.LOCK_DIR!r}\ngpu_wait.BUSY = {str(noop)!r}\n"
-                      f"gpu_wait.ecc_bad_gpus = set\n"
+                      f"gpu_wait.ecc_bad_gpus = set\ngpu_wait.MEM_PSI = {gpu_wait.MEM_PSI!r}\n"
                       f"gpu_wait.query_free_mb = lambda: {dict.fromkeys(CARDS, 40000)!r}\ngpu_wait.main()\n")
     return [sys.executable, str(script)]
 
@@ -171,6 +180,27 @@ def test_the_wait_heartbeat_escalates_to_a_stalled_marker(locks, monkeypatch):
     assert gpu_wait.wait_and_claim_gpus(60, interval_s=1, timeout_s=7000, log=lambda m, **k: lines.append(m),
                                         stall_alert_s=3600, cmd=["job"], life=-1) is None
     assert len(lines) == 2 and "STALLED" not in lines[0] and "STALLED" in lines[1]
+
+
+def test_the_memory_stall_is_the_share_of_the_last_minute_every_task_waited(calm_memory, monkeypatch):
+    calm_memory.write_text("some avg10=50.00 avg60=40.00 avg300=1.00 total=9\n"
+                           "full avg10=45.00 avg60=37.50 avg300=1.00 total=8\n")
+    assert gpu_wait.memory_stall_pct() == 37.5
+    monkeypatch.setattr(gpu_wait, "MEM_PSI", str(calm_memory) + ".absent")   # a kernel without PSI
+    assert gpu_wait.memory_stall_pct() == 0.0
+
+
+def test_a_box_stalled_on_memory_claims_nothing_until_the_stall_lifts(locks, monkeypatch):
+    """A free card on a box whose tasks are stuck on host memory is not taken; the
+    claim goes through as soon as the stall drops below the bar, not at the next poll."""
+    stalls = iter([40.0, 40.0, 2.0, 2.0])   # wait loop, nap, nap, wait loop
+    tries, lines = [], []
+    monkeypatch.setattr(gpu_wait, "memory_stall_pct", lambda: next(stalls))
+    monkeypatch.setattr(gpu_wait, "claim_free_gpus", lambda *a, **k: tries.append(1) or [(0, 1)])
+    monkeypatch.setattr(gpu_wait, "time", Clock([0.0, 1.0]))
+    assert gpu_wait.wait_and_claim_gpus(60, interval_s=3600, timeout_s=7200, log=lambda m, **k: lines.append(m),
+                                        cmd=["job"], life=-1) == [(0, 1)]
+    assert tries == [1] and len(lines) == 1 and "waited on memory 40%" in lines[0]
 
 
 def test_a_claim_is_exclusive_and_all_or_nothing(locks, pipes, monkeypatch):

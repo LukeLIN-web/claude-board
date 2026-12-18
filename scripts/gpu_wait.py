@@ -58,6 +58,13 @@ when slot 0's holder recorded more than one slot.
 While it waits, gpu_wait looks every ``WAKE_S`` whether a claim on the box has
 ended, and tries at once when one has.
 
+A free card is not enough: a job started on a box whose tasks are all stuck
+waiting on host memory makes the stall worse, and the stall slows or times out
+every job already there. gpu_wait claims nothing while the box's memory PSI
+``full avg60`` (the share of the last minute in which every non-idle task waited
+on memory) is at or above ``MAX_MEM_STALL_PCT``, and tries again as soon as it
+drops below. A kernel without PSI reads as no stall.
+
 ``release <job pid> <cards>`` ends the job's claim holders on those cards and
 nothing else: the job runs on with its other cards, and must not start anything
 on a released card again (its ``CUDA_VISIBLE_DEVICES`` still names it). The job
@@ -103,6 +110,8 @@ RELEASE_WAIT_S = 10.0
 HEIR_FD = 10
 END = signal.SIGUSR1   # the one signal a claim holder dies of
 WAKE_S = 1.0           # a waiting gpu_wait looks this often whether a claim on the box has ended
+MEM_PSI = "/proc/pressure/memory"
+MAX_MEM_STALL_PCT = 10.0   # quiet boxes sit near 0; boxes dragged down by host memory read 30-90
 NOTE_CHARS = 200
 
 
@@ -114,6 +123,19 @@ def _wait_prefix(waited_s: float, stall_alert_s: float) -> str:
     if waited_s >= stall_alert_s:
         return f"[gpu_wait] STALLED {waited_s / 60:.0f}min:"
     return "[gpu_wait]"
+
+
+def memory_stall_pct() -> float:
+    """The box's memory PSI ``full avg60``: the percent of the last minute in which
+    every non-idle task waited on memory; 0 where the kernel has no PSI."""
+    try:
+        with open(MEM_PSI) as f:
+            for line in f:
+                if line.startswith("full "):
+                    return float(line.split("avg60=")[1].split()[0])
+    except OSError:
+        pass
+    return 0.0
 
 
 def _pairs(text: str):
@@ -456,15 +478,18 @@ def wait_and_claim_gpus(need_gb: float, *, num_gpus: int = 1, interval_s: float,
                         timeout_s: float, exclude: tuple[int, ...] = (),
                         log=print, stall_alert_s: float = STALL_ALERT_S,
                         cmd: list[str], life: int, slots: int = 1) -> list[tuple[int, int]] | None:
-    """Poll until ``num_gpus`` cards are both free AND claimable and claim them for
-    ``cmd`` (``claim_free_gpus``), or ``None`` on timeout. Between polls it also
-    tries as soon as a claim on the box ends (``nap``)."""
+    """Poll until the box's host memory is not stalled (``memory_stall_pct``) and
+    ``num_gpus`` cards are both free AND claimable, and claim them for ``cmd``
+    (``claim_free_gpus``), or ``None`` on timeout. Between polls it also tries as
+    soon as a claim on the box ends or the stall lifts (``nap``)."""
     start = time.monotonic()
     deadline = start + timeout_s
     next_poll = start
     while True:
         claims = set(held_claims())
-        taken = claim_free_gpus(need_gb, num_gpus, exclude, cmd, life, slots)
+        stall = memory_stall_pct()
+        stalled = stall >= MAX_MEM_STALL_PCT
+        taken = None if stalled else claim_free_gpus(need_gb, num_gpus, exclude, cmd, life, slots)
         if taken is not None:
             return taken
         now = time.monotonic()
@@ -472,17 +497,20 @@ def wait_and_claim_gpus(need_gb: float, *, num_gpus: int = 1, interval_s: float,
             return None
         if now >= next_poll:
             next_poll = now + interval_s
-            log(f"{_wait_prefix(now - start, stall_alert_s)} no {num_gpus} "
-                f"claimable card(s) with {need_gb:g} GB free; re-checking in "
+            why = (f"every task on the box waited on memory {stall:g}% of the last minute "
+                   f"(claims below {MAX_MEM_STALL_PCT:g}%)" if stalled
+                   else f"no {num_gpus} claimable card(s) with {need_gb:g} GB free")
+            log(f"{_wait_prefix(now - start, stall_alert_s)} {why}; re-checking in "
                 f"{interval_s / 60:g} min", flush=True)
-        nap(min(next_poll, deadline) - now, claims)
+        nap(min(next_poll, deadline) - now, claims, stalled)
 
 
-def nap(seconds: float, claims: set[tuple[int, str, int]]) -> None:
-    """Sleep ``seconds``, or until one of ``claims`` (as ``held_claims`` lists them) has ended."""
+def nap(seconds: float, claims: set[tuple[int, str, int]], stalled: bool) -> None:
+    """Sleep ``seconds``, or until one of ``claims`` (as ``held_claims`` lists them) has
+    ended or, ``stalled``, the box's memory stall has dropped below the bar."""
     for _ in range(math.ceil(seconds / WAKE_S)):
         time.sleep(WAKE_S)
-        if claims - set(held_claims()):
+        if claims - set(held_claims()) or stalled and memory_stall_pct() < MAX_MEM_STALL_PCT:
             return
 
 
