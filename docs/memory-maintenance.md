@@ -20,7 +20,7 @@ GPU 数据传输使用的 pinned host memory 等长期固定页可能限制页�
 
 ## 每个 session 的约定
 
-1. 启动大任务前检查目标机器的容量、PSI 和 NUMA 分布；不要只看 GPU 空闲或 `free` 的 available 一列。
+1. 启动大任务前检查目标机器的容量、PSI 和 NUMA 分布；不要只看 GPU 空闲或 `free` 的 available 一列。经 `scripts/gpu_wait.py` 领卡时，内存 PSI `full avg60` 在 10% 以上的那段时间它不放卡，降下来就接着领。
 2. 为 worker 数、预取队列、内存缓存、共享内存和 pinned host buffer 设置与实际吞吐匹配的上限，避免重复加载不需要的模型。复用有上限的缓冲区；不要囤积任务结束后不再需要的数据。
 3. 任务结束时回收自己创建的子进程、共享内存和临时资源。共享服务及其他 session 的进程需要与所有者协调，不能为“腾内存”直接终止。
 4. 出现内存等待、模型加载异常或大页回退时，保存下列诊断数据并通知维护 session。先确认是容量、cgroup、NUMA、物理碎片还是显存问题。
@@ -46,6 +46,10 @@ cat /sys/kernel/mm/transparent_hugepage/defrag
 `buddyinfo` 每行对应一个 node/zone，各列是 order 0、1、2……的空闲块数量。每块大小为 `PAGE_SIZE × 2^order`；在 4 KiB 页机器上，order 9 是 2 MiB，order 10 是 4 MiB。分别看每个 NUMA 节点的 Normal zone。大块空闲容量占比是观测指标，不是统一的“故障百分比”。
 
 `vmstat` 计数自启动以来累积：隔一段时间再采样，比较增量，不要把历史失败总量当成当前失败率。PSI 表示等待压力，不能单独证明等待由碎片造成。
+
+## 历史记录
+
+`scripts/hostmem.py` 由各机 cron 每分钟运行一次，向本机磁盘上的月度日志追加一行 JSON：PSI、meminfo、固定页、各 NUMA 节点的空闲和 2 MiB 以上大块空闲、回收/整理/NUMA 迁移的累计计数，以及占用不可回收内存最多的进程。日志位置和 crontab 写法见脚本开头。排查某次压力是谁、在什么时候造成的，先读这份日志；计数是累计值，比较两行的差。
 
 ## 由维护 session 执行一次整理
 
