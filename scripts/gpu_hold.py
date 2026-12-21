@@ -20,6 +20,8 @@ ordinal, as in the claim lock):
   ``hold`` kills the ballast and lets the lock go once the ballast has exited;
 * ``hold`` arms only when nobody holds or waits on the lock and nvidia-smi shows
   the card empty, so the ballast never takes memory from a process already there.
+  The MPS control daemon's server (``MPS_SERVER``), on every card of a box that
+  runs MPS, is nobody's job: a card with only it on is empty.
   A process that skips ``use`` is not protected: run only jobs that start every
   GPU process through ``use`` under ``--hold``.
 
@@ -61,6 +63,7 @@ BALLAST_NAME = "agent-harness:gpu_hold"   # what nvidia-smi lists; the name ever
 TICK_S = 0.5
 RECHECK_S = 10.0             # after the card was in someone else's use, or the ballast died
 IDLE_MB = 1024               # graphics-only processes use memory without showing in compute-apps
+MPS_SERVER = "nvidia-cuda-mps-server"   # how nvidia-smi lists the MPS server, which sits on every card of an MPS box
 RESERVE_MB = 1024            # left free beside the ballast
 CHUNK_MB = 256
 CLAIM_MISSES = 10            # /proc/locks comes a page per read: a line can slip between pages while other locks come and go
@@ -89,14 +92,21 @@ def claim_alive(card: int, claim_pid: int) -> bool:
 
 
 def smi(smi_id: str, what: str, field: str) -> list[str]:
-    return subprocess.check_output(["nvidia-smi", "-i", smi_id, f"--query-{what}={field}",
-                                    "--format=csv,noheader,nounits"], text=True, timeout=30).split()
+    out = subprocess.check_output(["nvidia-smi", "-i", smi_id, f"--query-{what}={field}",
+                                   "--format=csv,noheader,nounits"], text=True, timeout=30)
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def nobodys(process_name: str) -> bool:
+    """A process nvidia-smi lists on a card that is no job: the MPS server."""
+    return os.path.basename(process_name) == MPS_SERVER
 
 
 def card_idle(smi_id: str) -> bool:
-    """nvidia-smi shows nothing on the card; an unanswered query is not idle."""
+    """nvidia-smi shows nothing on the card but the MPS server; an unanswered query is not idle."""
     try:
-        return not smi(smi_id, "compute-apps", "pid") and int(smi(smi_id, "gpu", "memory.used")[0]) <= IDLE_MB
+        return (not [name for name in smi(smi_id, "compute-apps", "process_name") if not nobodys(name)]
+                and int(smi(smi_id, "gpu", "memory.used")[0]) <= IDLE_MB)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return False
 

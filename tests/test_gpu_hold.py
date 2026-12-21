@@ -52,6 +52,16 @@ def test_use_waits_for_the_ballast_and_keeps_the_card_while_running(cli):
     assert gpu_hold.flocks(path) == []
 
 
+def test_a_card_with_only_the_mps_server_on_it_is_idle(monkeypatch):
+    answers = {"compute-apps": [gpu_hold.MPS_SERVER], "gpu": ["40"]}
+    monkeypatch.setattr(gpu_hold, "smi", lambda smi_id, what, field: answers[what])
+    assert gpu_hold.card_idle("GPU-a")
+    answers["compute-apps"] = [f"/usr/bin/{gpu_hold.MPS_SERVER}", "python3"]
+    assert not gpu_hold.card_idle("GPU-a")
+    answers["compute-apps"], answers["gpu"] = [], [str(gpu_hold.IDLE_MB + 1)]
+    assert not gpu_hold.card_idle("GPU-a")
+
+
 def test_hold_outlives_a_missed_read_of_the_claim(monkeypatch):
     reads = [True, False, True] + [False] * gpu_hold.CLAIM_MISSES
     seen = []
