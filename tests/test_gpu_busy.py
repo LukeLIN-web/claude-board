@@ -14,6 +14,7 @@ import pytest
 
 import gpu_busy
 import gpu_wait
+from tests.helpers import said
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 UUID = {0: "GPU-a", 1: "GPU-b", 2: "GPU-c", 3: "GPU-d"}
@@ -332,7 +333,7 @@ def test_gpu_wait_ahead_waits_its_turn(box, cli, launch, waiter):
     waits, and claims as soon as that one is gone, not at its next poll an hour on."""
     earlier = launch("earlier")
     mine = launch("mine", *waiter[:4], "--ahead", "--interval-min", "60", *waiter[4:])
-    assert "behind earlier in line" in mine.stdout.readline()
+    assert "behind earlier in line" in said(mine.stdout)
     time.sleep(0.5)   # it looks every 0.1 s: the free card does not draw it past
     assert holds_of("mine") is None and claimable() == [0, 1, 2, 3]
     earlier.kill()

@@ -4,6 +4,7 @@ and the join onto board cards.
 nvidia-smi is stubbed at `core.gpus._smi`; everything else is real — the
 processes are real children of the test, the claim locks are real flocks.
 """
+import json
 import os
 import subprocess
 import sys
@@ -112,6 +113,28 @@ class LocalRowTests(unittest.TestCase):
             self.assertNotIn("ts", row, "ts moves every sample; stale says what it means")
             row["cards"][0]["procs"][0]["card"] = "1"
             self.assertNotIn("card", sample["cards"][0]["procs"][0])
+
+
+class HistoryTests(unittest.TestCase):
+
+    def test_a_line_when_the_holders_change_and_at_least_every_history_every(self):
+        def at(ts, *procs, claims=(), waiting=()):
+            return {"ts": ts, "cards": [{"index": 0, "util": int(ts) % 100, "procs": list(procs)}],
+                    "claims": list(claims), "waiting": list(waiting)}
+        mine = {"pid": 1, "session": "s1", "ssh_from": None, "cwd": "/a"}
+        t0 = 1767225600.0 - 60   # 2026-01-01 UTC, less a minute
+        every = gpus.HISTORY_EVERY
+        samples = [at(t0, mine), at(t0 + 15, dict(mine, pid=2)),                  # same holder, next process
+                   at(t0 + 30, mine, waiting=[{"pid": 9}]),                       # someone waits
+                   at(t0 + 45, mine, claims=[{"pid": 9, "cuda": [0]}]),           # and claims
+                   at(t0 + 60, mine, claims=[{"pid": 9, "cuda": [0]}]),           # a new month, nothing new
+                   at(t0 + 45 + every, mine, claims=[{"pid": 9, "cuda": [0]}])]
+        logs, last = scratch_dir() / "gpulog", None
+        with mock.patch.object(gpus, "_HISTORY_DIR", logs):
+            for s in samples:
+                last = gpus._record(s, last)
+        written = {p.name: [json.loads(line)["ts"] - t0 for line in p.read_text().splitlines()] for p in logs.iterdir()}
+        self.assertEqual(written, {"2025-12.jsonl": [0, 30, 45], "2026-01.jsonl": [45 + every]})
 
 
 def _row(host, index, *procs, claims=(), waiting=()):

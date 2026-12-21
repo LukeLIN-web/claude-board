@@ -27,10 +27,17 @@ so claims are listed beside the cards rather than placed on one.
 NEVER BLOCKS: nvidia-smi can hang for seconds on a card in trouble, so a thread
 samples every SAMPLE_INTERVAL and the snapshot reads the last sample — the same
 rule as the peer poll. A host with no working nvidia-smi has no entry at all.
+
+HISTORY: the snapshot is only now, so the sampler also keeps a log on this host,
+~/.claude/fleet_gpulog/<UTC year-month>.jsonl, whose lines are samples as `sample`
+returns them. It adds one when the holders change (`_holders`: whose processes are
+on which card, the claims, the waiters) and at least every HISTORY_EVERY, so a
+line's holders stand until the next line, and a longer gap means no sampler ran.
 """
 from __future__ import annotations
 
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -51,6 +58,8 @@ SMI_TIMEOUT = 10.0
 # dims the host's GPUs rather than showing them as current.
 STALE_AFTER = 3 * SAMPLE_INTERVAL
 CMD_CHARS = 300
+HISTORY_EVERY = 600.0
+_HISTORY_DIR = Path.home() / ".claude" / "fleet_gpulog"
 
 _CLK = os.sysconf("SC_CLK_TCK")
 
@@ -186,13 +195,33 @@ def sample() -> Optional[dict]:
     return {"ts": time.time(), "cards": cards, "claims": claims, "waiting": waiting}
 
 
+def _holders(s: dict) -> tuple:
+    """Who holds and who waits for this host's cards in a sample. A card's processes count
+    by who runs them, not by pid: a job that starts a process per task holds it throughout."""
+    return ([{(p.get("session"), p.get("ssh_from"), p.get("cwd")) for p in c["procs"]} for c in s["cards"]],
+            {(p["pid"], *p["cuda"]) for p in s["claims"]}, {p["pid"] for p in s["waiting"]})
+
+
+def _record(s: dict, last: Optional[dict]) -> Optional[dict]:
+    """Log sample `s` if it says something the last logged one, `last`, does not (see
+    HISTORY); return the last logged sample."""
+    if last and s["ts"] - last["ts"] < HISTORY_EVERY and _holders(s) == _holders(last):
+        return last
+    _HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    with (_HISTORY_DIR / time.strftime("%Y-%m.jsonl", time.gmtime(s["ts"]))).open("a") as f:
+        f.write(json.dumps(s, ensure_ascii=False) + "\n")
+    return s
+
+
 def _sample_loop() -> None:
     global _latest
+    logged = None
     while True:
         try:
             s = sample()
             if s is not None:
                 _latest = s
+                logged = _record(s, logged)
         except Exception as e:
             print(f"[gpus] sample error: {e}")
         time.sleep(SAMPLE_INTERVAL)
