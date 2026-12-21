@@ -40,6 +40,15 @@ def locks(tmp_path, monkeypatch):
     os.makedirs(gpu_wait.LOCK_DIR)
 
 
+@pytest.fixture(autouse=True)
+def calm_memory(tmp_path, monkeypatch):
+    """The box under test reads as not stalled on memory, whatever the real one does."""
+    psi = tmp_path / "pressure_memory"
+    psi.write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+    monkeypatch.setattr(gpu_wait, "MEM_PSI", str(psi))
+    return psi
+
+
 @pytest.fixture
 def pipes():
     """``life()``: a pipe's read end for claim holders to read, as gpu_wait makes one for its
@@ -64,7 +73,7 @@ def cli(tmp_path, locks):
     script = tmp_path / "gpu_wait_cli.py"
     script.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_wait\n"
                       f"gpu_wait.LOCK_DIR = {gpu_wait.LOCK_DIR!r}\ngpu_wait.BUSY = {str(noop)!r}\n"
-                      f"gpu_wait.ecc_bad_gpus = set\n"
+                      f"gpu_wait.ecc_bad_gpus = set\ngpu_wait.MEM_PSI = {gpu_wait.MEM_PSI!r}\n"
                       f"gpu_wait.query_free_mb = lambda: {dict.fromkeys(CARDS, 40000)!r}\ngpu_wait.main()\n")
     return [sys.executable, str(script)]
 
@@ -173,6 +182,27 @@ def test_the_wait_heartbeat_escalates_to_a_stalled_marker(locks, monkeypatch):
     assert len(lines) == 2 and "STALLED" not in lines[0] and "STALLED" in lines[1]
 
 
+def test_the_memory_stall_is_the_share_of_the_last_minute_every_task_waited(calm_memory, monkeypatch):
+    calm_memory.write_text("some avg10=50.00 avg60=40.00 avg300=1.00 total=9\n"
+                           "full avg10=45.00 avg60=37.50 avg300=1.00 total=8\n")
+    assert gpu_wait.memory_stall_pct() == 37.5
+    monkeypatch.setattr(gpu_wait, "MEM_PSI", str(calm_memory) + ".absent")   # a kernel without PSI
+    assert gpu_wait.memory_stall_pct() == 0.0
+
+
+def test_a_box_stalled_on_memory_claims_nothing_until_the_stall_lifts(locks, monkeypatch):
+    """A free card on a box whose tasks are stuck on host memory is not taken; the
+    claim goes through as soon as the stall drops below the bar, not at the next poll."""
+    stalls = iter([40.0, 40.0, 2.0, 2.0])   # wait loop, nap, nap, wait loop
+    tries, lines = [], []
+    monkeypatch.setattr(gpu_wait, "memory_stall_pct", lambda: next(stalls))
+    monkeypatch.setattr(gpu_wait, "claim_free_gpus", lambda *a, **k: tries.append(1) or [(0, 1)])
+    monkeypatch.setattr(gpu_wait, "time", Clock([0.0, 1.0]))
+    assert gpu_wait.wait_and_claim_gpus(60, interval_s=3600, timeout_s=7200, log=lambda m, **k: lines.append(m),
+                                        cmd=["job"], life=-1) == [(0, 1)]
+    assert tries == [1] and len(lines) == 1 and "waited on memory 40%" in lines[0]
+
+
 def test_a_claim_is_exclusive_and_all_or_nothing(locks, pipes, monkeypatch):
     monkeypatch.setattr(gpu_wait, "query_free_mb", lambda: {0: 90000, 1: 90000})
     monkeypatch.setattr(gpu_wait, "ecc_bad_gpus", set)
@@ -205,7 +235,7 @@ def test_jobs_with_slots_share_a_card_and_a_job_alone_waits_for_all_of_them(lock
     a = gpu_wait.claim_card(0, 2, ["sim", "a"], pipes())
     b = gpu_wait.claim_card(0, 2, ["sim", "b"], pipes())
     assert gpu_wait.lock_holder(gpu_wait.claim_lock(0)) == a and gpu_wait.lock_holder(gpu_wait.claim_lock(0, 1)) == b
-    assert gpu_wait.read_note(gpu_wait.claim_lock(0)) == (a, 2, "sim a")
+    assert gpu_wait.read_note(gpu_wait.claim_lock(0)) == (a, 2, 0, "sim a")
     assert gpu_wait.claim_card(0, 2, ["sim", "c"], pipes()) is None   # both slots taken
     assert gpu_wait.claim_card(0, 1, ["alone"], pipes()) is None      # slot 0 is a shared job's
     gpu_wait.end(a)
@@ -218,9 +248,61 @@ def test_jobs_with_slots_share_a_card_and_a_job_alone_waits_for_all_of_them(lock
     gpu_wait.end(c)
     wait_for(unclaimed)
     alone = gpu_wait.claim_card(0, 1, ["alone"], pipes())
-    assert gpu_wait.read_note(gpu_wait.claim_lock(0)) == (alone, 1, "alone")
+    assert gpu_wait.read_note(gpu_wait.claim_lock(0)) == (alone, 1, 0, "alone")
     assert gpu_wait.claim_card(0, 2, ["sim", "d"], pipes()) is None   # the card is one job's
     assert not gpu_wait.held(gpu_wait.claim_lock(0, 1))
+
+
+def test_a_job_taking_a_slot_counts_what_the_others_on_the_card_may_still_use(locks, pipes, monkeypatch):
+    """Each job on a shared card records its need; a job taking a slot counts as free what the
+    card has less what the others may still allocate: their need less what their job uses now,
+    its processes found through their parents when they did not keep the pipe."""
+    life, heir = os.pipe()
+    a = gpu_wait.claim_card(0, 2, ["sim", "a"], life, need_mb=50000)
+    os.close(life)
+    job = subprocess.Popen([sys.executable, "-c", "import subprocess; p = subprocess.Popen(['sleep', '60']); "
+                            "print(p.pid, flush=True); p.wait()"], pass_fds=(heir,), stdout=subprocess.PIPE, text=True)
+    os.close(heir)
+    try:
+        on_gpu = int(job.stdout.readline())   # started with every fd closed: in the job through its parent
+        assert gpu_wait.read_note(gpu_wait.claim_lock(0)) == (a, 2, 50000, "sim a")
+        apps = {"GPU-a": [(on_gpu, 20000), (os.getpid(), 9000)]}   # this test's process is in no job
+        monkeypatch.setattr(gpu_wait, "cuda_uuids", lambda: {0: "GPU-a", 1: "GPU-b"})
+        monkeypatch.setattr(gpu_wait, "compute_apps", lambda: apps)
+        monkeypatch.setattr(gpu_wait, "query_free_mb", lambda: {0: 100000, 1: 100000})
+        assert gpu_wait.free_mb(2) == {0: 70000, 1: 100000}
+        assert gpu_wait.free_mb(1) == {0: 100000, 1: 100000}   # a card of one's own is never shared
+        assert gpu_wait.free_mb(2, but=a) == {0: 100000, 1: 100000}
+        assert gpu_wait.claim_up_to(80000, 1, {1}, ["sim", "b"], pipes(), slots=2) == []
+        apps["GPU-a"] = [(on_gpu, 60000)]   # past its need: owes nothing
+        assert gpu_wait.free_mb(2) == {0: 100000, 1: 100000}
+        apps.clear()   # its processes not found: owes all it recorded
+        assert gpu_wait.free_mb(2) == {0: 50000, 1: 100000}
+        [(card, b)] = gpu_wait.claim_up_to(40000, 1, {1}, ["sim", "b"], pipes(), slots=2)
+        assert card == 0 and gpu_wait.read_note(gpu_wait.claim_lock(0, 1)) == (b, 2, 40000, "sim b")
+        assert gpu_wait.free_mb(2) == {0: 10000, 1: 100000}
+    finally:
+        job.kill()
+        job.wait()
+
+
+def test_a_job_whose_first_word_looks_like_a_field_keeps_it(locks):
+    path = gpu_wait.claim_lock(0)
+    Path(path).write_text(gpu_wait.note(7, 1, ["need=5", "x"]))
+    assert gpu_wait.read_note(path) == (7, 1, 0, "need=5 x")
+
+
+def test_a_gpu_process_counts_for_the_innermost_job_it_runs_in(monkeypatch):
+    """A job run by a gpu_wait inside another job: its GPU process (30, under the inner job 20, under
+    the outer job 10) counts for the inner job, whose pipe 20 holds; one outside both counts for none."""
+    outer, inner = (0, 1), (0, 2)
+    held = {30: {}, 20: {inner: 10}, 10: {outer: 10}, 40: {}}
+    up = {30: 20, 20: 10, 10: 1, 40: 1}
+    monkeypatch.setattr(gpu_wait, "open_files", lambda pid: held[pid])
+    monkeypatch.setattr(gpu_wait, "parent", lambda pid: up[pid])
+    assert gpu_wait.job_pipe(30, {outer, inner}) == inner
+    assert gpu_wait.job_pipe(30, {outer}) == outer
+    assert gpu_wait.job_pipe(40, {outer, inner}) is None
 
 
 def test_release_finds_the_jobs_own_slot(cli, run):
@@ -335,6 +417,215 @@ def test_a_waiting_gpu_wait_takes_a_card_as_soon_as_its_claim_ends(cli, pipes):
         timer.cancel()
         waiter.kill()
         waiter.wait()
+
+
+# ── the head of the line keeps its cards; races between boxes ─────────────────────────
+
+
+class Ballast:
+    def __init__(self, card):
+        self.card, self.stopped = card, False
+
+    def poll(self):
+        return 0 if self.stopped else None
+
+    def terminate(self):
+        self.stopped = True
+
+    def wait(self):
+        pass
+
+
+@pytest.fixture
+def ballasts(monkeypatch):
+    """Ballasts as gpu_hold would start them on idle cards, without touching a real card;
+    ``ballasts.busy`` holds the cards someone outside gpu_wait is on."""
+    import gpu_hold
+
+    class Started(list):
+        busy: set[int] = set()
+    started = Started()
+    monkeypatch.setattr(gpu_hold, "card_idle", lambda smi_id: int(smi_id[4:]) not in started.busy)
+    monkeypatch.setattr(gpu_hold, "spawn", lambda smi_id, mode, card, parent: started.append(Ballast(int(card))) or started[-1])
+    monkeypatch.setattr(gpu_wait, "cuda_uuids", lambda: {c: f"GPU-{c}" for c in CARDS})
+    monkeypatch.setattr(gpu_wait, "query_free_mb", lambda: dict.fromkeys(CARDS, 40000))
+    monkeypatch.setattr(gpu_wait, "ecc_bad_gpus", set)
+    monkeypatch.setattr(gpu_wait, "WAKE_S", 0.05)
+    monkeypatch.setattr(gpu_wait, "RETRY_S", 0.3)
+    return started
+
+
+def kept_cards():
+    return {card for card, *_ in gpu_wait.held_claims()}
+
+
+def test_the_head_of_the_line_keeps_each_card_it_claims_until_it_has_them_all(locks, pipes, ballasts, monkeypatch):
+    others = {card: gpu_wait.claim_card(card, 1, ["other"], pipes()) for card in (1, 2)}
+    kept, life = {}, pipes()
+    assert gpu_wait.keep(kept, 1024, 2, set(), ["job"], life) is None
+    assert list(kept) == [0] and [b.card for b in ballasts] == [0] and not ballasts[0].stopped
+    assert gpu_wait.claim_card(0, 1, ["late"], pipes()) is None   # kept: nobody else takes it
+    assert gpu_wait.keep(kept, 1024, 2, set(), ["job"], life) is None and len(ballasts) == 1
+    gpu_wait.end(others[2])
+    wait_for(lambda: not gpu_wait.held(gpu_wait.claim_lock(2)))
+    taken = gpu_wait.keep(kept, 1024, 2, set(), ["job"], life)
+    assert [card for card, _ in taken] == [0, 2] and kept == {} and ballasts[0].stopped
+    assert {card for card, *_ in gpu_wait.held_claims()} == {0, 1, 2}
+
+
+def test_the_head_puts_no_ballast_on_a_card_someone_is_on(locks, pipes, ballasts):
+    gpu_wait.claim_card(2, 1, ["other"], pipes())
+    ballasts.busy = {1}
+    kept = {}
+    assert gpu_wait.keep(kept, 1024, 3, set(), ["job"], pipes()) is None
+    assert set(kept) == {0, 1} and [b.card for b in ballasts] == [0]
+    gpu_wait.let_go(kept)
+
+
+def test_the_head_lets_go_of_a_card_whose_vram_does_not_come_back_or_that_went_bad(locks, pipes, ballasts, monkeypatch):
+    other = gpu_wait.claim_card(2, 1, ["other"], pipes())
+    kept, life = {}, pipes()
+    assert gpu_wait.keep(kept, 1024, 3, set(), ["job"], life) is None and set(kept) == {0, 1}
+    gpu_wait.end(other)
+    wait_for(lambda: not gpu_wait.held(gpu_wait.claim_lock(2)))
+    free = {0: 40000, 1: 40000, 2: 40000}
+    monkeypatch.setattr(gpu_wait, "query_free_mb", lambda: dict(free))
+    real_claim = gpu_wait.claim_up_to
+
+    def claim_then_outsider_on_1(*a):   # an outsider loads onto CUDA 1 while CUDA 2 is claimed
+        taken = real_claim(*a)
+        free[1] = 500
+        return taken
+    monkeypatch.setattr(gpu_wait, "claim_up_to", claim_then_outsider_on_1)
+    assert gpu_wait.keep(kept, 1024, 3, set(), ["job"], life) is None and set(kept) == {0, 2}
+    assert all(b.stopped for b in ballasts)
+    wait_for(lambda: kept_cards() == {0, 2})
+    assert gpu_wait.keep(kept, 1024, 3, {0}, ["job"], life) is None and set(kept) == {2}   # CUDA 0 went bad
+    wait_for(lambda: kept_cards() == {2})
+    gpu_wait.let_go(kept)
+    wait_for(unclaimed)
+
+
+def test_the_head_keeps_its_cards_while_nvidia_smi_does_not_answer(locks, pipes, ballasts, monkeypatch):
+    kept, answer = {}, {"free": dict.fromkeys(CARDS, 40000)}
+    monkeypatch.setattr(gpu_wait, "query_free_mb", lambda: dict(answer["free"]))
+    real_claim = gpu_wait.claim_up_to
+
+    def claim_then_no_answer(*a):
+        taken = real_claim(*a)
+        answer["free"] = {}
+        return taken
+    monkeypatch.setattr(gpu_wait, "claim_up_to", claim_then_no_answer)
+    assert gpu_wait.keep(kept, 1024, 2, set(), ["job"], pipes()) is None
+    assert set(kept) == {0, 1} and kept_cards() == {0, 1}
+    gpu_wait.let_go(kept)
+
+
+def waiting(monkeypatch, turns, **kw):
+    """``wait_and_claim_gpus`` with --ahead for three cards, its launch's ``turn`` the next of ``turns`` at each
+    look (the last one from then on); ``lines``: each heartbeat with the cards claimed then, and ``on_log`` called
+    with it."""
+    turns = list(turns)
+    monkeypatch.setattr(gpu_wait, "turn", lambda: turns.pop(0) if len(turns) > 1 else turns[0])
+    lines = []
+
+    def log(m, **k):
+        lines.append((m, kept_cards()))
+        kw.get("on_log", lambda m: None)(m)
+    taken = gpu_wait.wait_and_claim_gpus(1, num_gpus=3, interval_s=kw.get("interval_s", 0.2), timeout_s=kw.get("timeout_s", 30),
+                                         log=log, cmd=["job"], life=kw["life"], ahead=True, race=kw.get("race"))
+    return taken, lines
+
+
+def test_a_launch_waits_while_one_stands_ahead_and_keeps_nothing_meanwhile(locks, pipes, ballasts, monkeypatch):
+    """At the head it keeps a card; once a launch stands ahead it lets it go and claims nothing,
+    without waiting for the next poll; once that launch is gone it claims again."""
+    line = {"turn": ([], True)}
+    other = gpu_wait.claim_card(2, 1, ["other"], pipes())
+
+    def on_log(n):
+        if n == 1:
+            line["turn"] = (["urgent"], True)
+        elif n == 2:
+            line["turn"] = ([], True)
+            gpu_wait.end(other)
+    monkeypatch.setattr(gpu_wait, "turn", lambda: line["turn"])
+    lines = []
+
+    def log(m, **k):
+        lines.append((m, kept_cards()))
+        on_log(len(lines))
+    taken = gpu_wait.wait_and_claim_gpus(1, num_gpus=3, interval_s=0.2, timeout_s=30, log=log,
+                                         cmd=["job"], life=pipes(), ahead=True)
+    assert [card for card, _ in taken] == [0, 1, 2]
+    assert "2 of 3 card(s)" in lines[0][0] and lines[0][1] == {0, 1, 2}
+    assert "behind urgent in line" in lines[1][0] and lines[1][1] == {2}
+
+
+def test_a_launch_that_has_claimed_through_another_gpu_wait_lets_its_kept_cards_go(locks, pipes, ballasts, monkeypatch):
+    other = gpu_wait.claim_card(2, 1, ["other"], pipes())
+    taken, lines = waiting(monkeypatch, [([], True), ([], True), ([], False)], timeout_s=2, life=pipes())
+    assert taken is None and "2 of 3" in lines[0][0] and "no 3 claimable" in lines[-1][0]
+    wait_for(lambda: kept_cards() == {2})
+    gpu_wait.end(other)
+
+
+def test_a_head_whose_cards_do_not_grow_lets_them_go_and_claims_all_at_once_from_then_on(locks, pipes, ballasts,
+                                                                                       monkeypatch):
+    monkeypatch.setattr(gpu_wait, "KEEP_S", 0.3)
+    other = gpu_wait.claim_card(2, 1, ["other"], pipes())
+
+    def on_log(m):
+        if "let them go" in m:
+            wait_for(lambda: kept_cards() == {2})
+            gpu_wait.end(other)
+    taken, lines = waiting(monkeypatch, [([], True)], on_log=on_log, interval_s=0.05, life=pipes())
+    assert [card for card, _ in taken] == [0, 1, 2] and "keeping them for the rest" in lines[0][0]
+
+
+def test_kept_cards_are_let_go_on_timeout_and_when_another_box_runs_the_job(tmp_path, locks, pipes, ballasts,
+                                                                            monkeypatch):
+    gpu_wait.claim_card(2, 1, ["other"], pipes())
+    taken, _ = waiting(monkeypatch, [([], True)], timeout_s=0.3, life=pipes())
+    assert taken is None
+    wait_for(lambda: kept_cards() == {2})
+    race = tmp_path / "race"
+
+    def won_elsewhere(m):
+        assert kept_cards() == {0, 1, 2} and gpu_wait.win(str(race))
+    with pytest.raises(gpu_wait.RaceLost):
+        waiting(monkeypatch, [([], True)], on_log=won_elsewhere, race=str(race), interval_s=60, life=pipes())
+    wait_for(lambda: kept_cards() == {2})
+
+
+def test_a_wait_woken_by_a_claim_that_ended_tries_again_a_little_later(locks, pipes, monkeypatch):
+    """The card a claim let go may not show its VRAM free yet; it is tried again ``RETRY_S`` on,
+    not at the next poll an hour later."""
+    monkeypatch.setattr(gpu_wait, "WAKE_S", 0.05)
+    monkeypatch.setattr(gpu_wait, "RETRY_S", 0.3)
+    monkeypatch.setattr(gpu_wait, "ecc_bad_gpus", set)
+    others = [gpu_wait.claim_card(card, 1, ["other"], pipes()) for card in CARDS]
+    looks = []
+
+    def free():
+        if not gpu_wait.held(gpu_wait.claim_lock(1)):
+            looks.append(1)
+        return {card: 40000 if len(looks) > 1 else 0 for card in CARDS}
+    monkeypatch.setattr(gpu_wait, "query_free_mb", free)
+    taken = gpu_wait.wait_and_claim_gpus(1, interval_s=3600, timeout_s=5, log=lambda m, **k: gpu_wait.end(others[1]),
+                                         cmd=["job"], life=pipes())
+    assert [card for card, _ in taken] == [1]
+
+
+def test_of_gpu_waits_racing_on_several_boxes_one_runs_the_job(tmp_path, cli, run):
+    race = tmp_path / "race"
+    first = run("sleep", "60", num_gpus=1, args=("--race", str(race)))
+    wait_for(lambda: gpu_wait.argv_of(first.pid) == ["sleep", "60"])
+    assert (race / "won" / "by").read_text().split()[1:3] == ["pid", str(first.pid)]
+    late = subprocess.run([*cli, "--need-gb", "1", "--race", str(race), "--", "sleep", "60"],
+                          capture_output=True, text=True, timeout=30)
+    assert late.returncode == gpu_wait.RACE_LOST and "runs the job" in late.stderr
+    assert {card for card, *_ in gpu_wait.held_claims()} == {0}
 
 
 # ── no copies between cards ────────────────────────────────────────────────────────────
