@@ -374,3 +374,20 @@ def test_a_registration_without_readable_cards_is_on_every_card(cli, other_holde
 def test_register_refuses_set_aside_that_leaves_no_card(cli):
     r = subprocess.run([*cli, "register", "none", "--exclude", "0,1,2,3", "--", "true"], capture_output=True, text=True)
     assert r.returncode == 2 and "no CUDA ordinal" in r.stderr and gpu_busy.launches() == []
+
+
+def test_waiter_scope_respects_job_boundary(box, monkeypatch):
+    seen = []
+    monkeypatch.setattr(gpu_busy, "register", lambda name, cmd, cards: seen.append((cmd, cards)))
+    base = ["register", "test"]
+    waiter = ["--", "python3", "/some/path/gpu_wait.py"]
+    job = ["--", "train", "--exclude", "1"]
+    gpu_busy.main(base + waiter + ["--exclude=0,2,3"] + job)
+    assert seen[-1][1] == {1}
+    gpu_busy.main(base + ["--exclude", "0"] + waiter + job)
+    assert seen[-1] == (waiter[1:] + ["--exclude", "0"] + job, {1, 2, 3})
+    for bad in (["--exclude", "1"], ["--exclude", "0", "--num-gpus", "4"]):
+        with pytest.raises(SystemExit) as error:
+            gpu_busy.main(base + ["--exclude", "0"] + waiter + bad + job)
+        assert error.value.code == 2
+    assert len(seen) == 2

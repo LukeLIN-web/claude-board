@@ -42,6 +42,7 @@ from typing import Optional
 from .sessions import proc_environ
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "scripts"))
+import gpu_busy  # noqa: E402
 import gpu_wait  # noqa: E402
 
 SAMPLE_INTERVAL = 15.0
@@ -97,7 +98,7 @@ def _starter_env(pid: int) -> dict[str, str]:
     own variables) the nearest ancestor's that still carries it."""
     while pid > 1:
         env = proc_environ(pid)
-        if "CLAUDE_CODE_SESSION_ID" in env or "SSH_CONNECTION" in env:
+        if "CLAUDE_CODE_SESSION_ID" in env or "SSH_CONNECTION" in env or "GPU_REQUEST_ID" in env:
             return env
         rest = _stat(pid)
         pid = int(rest[1]) if rest else 0
@@ -121,6 +122,7 @@ def _proc(pid: int, boot: float) -> dict:
         "started_at": round(boot + int(rest[19]) / _CLK) if rest else None,
         "cwd": cwd,
         "cmd": cmd[:CMD_CHARS],
+        "gpu_request": env.get("GPU_REQUEST_ID"),
         "session": env.get("CLAUDE_CODE_SESSION_ID"),
         "ssh_from": env.get("SSH_CONNECTION", "").split(" ")[0] or None,
     }
@@ -152,6 +154,14 @@ def _waiting(claimed: set[int], boot: float) -> list[dict]:
             argv = _read(int(d), "cmdline").split(b"\0")[:3]
             if any(a.endswith(b"gpu_wait.py") for a in argv):
                 out.append(_proc(int(d), boot))
+    if out:
+        registrations = gpu_busy.launches()
+        for waiter in out:
+            files = gpu_wait.open_files(waiter["pid"])
+            for name, _, _, cards, _, key in registrations:
+                if key in files:
+                    waiter["registration"] = name
+                    waiter["candidates"] = sorted(cards) if cards is not None else None
     return sorted(out, key=lambda p: p["pid"])
 
 
