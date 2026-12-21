@@ -5,8 +5,9 @@ launch scripts call, instead of each writing its own.
 every CUDA ordinal on the box, each comma-separated, so a waiter hands gpu_wait
 ``--exclude`` the rest. A card qualifies when CUDA sees it, it has no uncorrectable
 ECC errors, it is not in ``--exclude``, no other gpu_wait holds a claim lock of it (any
-slot), and nvidia-smi shows nobody on it: no compute process and at most ``IDLE_MB`` used
-(graphics-only processes use memory without being listed). Everyone on these boxes
+slot), and nvidia-smi shows nobody on it: no compute process but the MPS server (on every card
+of a box that runs MPS) and at most ``IDLE_MB`` used (graphics-only processes use memory without
+being listed). Everyone on these boxes
 runs as one Linux account, so whose process it is cannot be told and does not
 matter. On a card claimed for this process's job (it inherited the pipe the
 claim holder reads from gpu_wait), that claim's ballast (``BALLAST_NAME``, from gpu_wait
@@ -34,10 +35,6 @@ is recognised by its command line: a process that did not register is seen only 
 the cards it occupies. ``register`` exits 3 while a launch of that name is alive on the
 box, 2 when ``--exclude`` leaves no card.
 
-For direct launches, specify the exclusions once on gpu_wait.py. Registration derives
-its scope before taking a place in line. Use gpu_wait.py --ahead for FIFO admission.
-  python scripts/gpu_busy.py register <run> -- python scripts/gpu_wait.py --ahead --exclude "$X" -- job
-
 A runner registers its whole launch (the waiter, then the chain under one gpu_wait):
 launches whose candidate cards meet queue first come, first served, a later one behind an
 earlier one while that waits for cards. A later launch goes past an earlier one only when it
@@ -48,17 +45,19 @@ second gpu_wait under it waits: run such a series under one ``gpu_wait --hold`` 
 cards. Once it is gone, a launch registered under its name is that launch resumed and keeps
 its registration time, so its place, while that is less than ``KEEP_PLACE_NS`` ago; one that
 should go to the back takes a new name.
+A launch whose command is ``gpu_wait.py`` names its exclusions once, on gpu_wait: ``register``
+takes its candidate cards from there before it takes a place in line. ``gpu_wait --ahead``
+takes the launch's turn: before every claim it asks ``turn`` and claims nothing while a launch
+before its own still waits for cards, looking again every ``gpu_wait.WAKE_S``.
 A service launch script waits on ``ahead`` and does not register: once up, it holds just
 its claimed card, which ``cards`` sees.
 Inside gpu_wait's job the launch is not the caller's own: gpu_wait's claim holders keep
 the registration and the job does not get it, so ``ahead`` asked there lists the job's
-own launch. Only the waiter asks ``ahead``; a service that a launch needs is started
-before that launch registers.
+own launch. Only the waiter asks where its launch stands; a service that a launch needs
+is started before that launch registers.
 
-  launcher   X=<cards set aside>   # written once: register and the waiter's cards both get it
-             setsid nohup python scripts/gpu_busy.py register <run> --exclude "$X" -- bash waiter.sh "$X" > <log> 2>&1 < /dev/null &
-  waiter     X=$1; until python scripts/gpu_busy.py ahead; do sleep 120; done
-             read -r FREE ALL < <(python scripts/gpu_busy.py cards --exclude "$X")   # FREE empty: probe failed; take K of FREE, gpu_wait --exclude ALL minus them
+  launcher   setsid nohup python scripts/gpu_busy.py register <run> -- \\
+                 python scripts/gpu_wait.py --ahead --exclude "$X" ... -- bash chain.sh > <log> 2>&1 < /dev/null &
   chain      read -r B _ < <(python scripts/gpu_busy.py cards); [ -n "$B" ] || exit 1   # right after gpu_wait claimed
              for c in ${CUDA_VISIBLE_DEVICES//,/ }; do [[ ,$B, == *,$c,* ]] || exit 1; done
   service    until python scripts/gpu_busy.py ahead; do sleep 120; done; exec python scripts/gpu_wait.py ...
@@ -77,7 +76,7 @@ import sys
 import time
 
 import gpu_wait
-from gpu_hold import BALLAST_NAME, IDLE_MB
+from gpu_hold import BALLAST_NAME, IDLE_MB, nobodys
 from gpu_wait import held, key, open_files
 
 REG_DIR = "/tmp/gpu_launches"   # box-local like gpu_wait.LOCK_DIR: flock on NFS is a lie
@@ -141,9 +140,9 @@ def card_report(exclude: frozenset[int] = frozenset()) -> dict[int, str]:
     for card, uuid in sorted(uuid_of.items()):
         claims = [path for path in gpu_wait.card_locks(card) if held(path)]
         ours = bool(claims) and all(own_claim(path, mine) for path in claims)
-        on_card = [(pid, mb, ours and name == BALLAST_NAME, name) for u, pid, mb, name in apps if u == uuid]
-        others = [f"{pid} ({name})" for pid, _, own, name in on_card if not own]
-        rest_mb = used.get(uuid, 0) - sum(mb for _, mb, own, _ in on_card if own)
+        on_card = [(pid, mb, ours and name == BALLAST_NAME or nobodys(name), name) for u, pid, mb, name in apps if u == uuid]
+        others = [f"{pid} ({name})" for pid, _, nobody, name in on_card if not nobody]
+        rest_mb = used.get(uuid, 0) - sum(mb for _, mb, nobody, _ in on_card if nobody)
         if card in exclude:
             report[card] = "excluded"
         elif card in bad:
@@ -192,14 +191,30 @@ def tagged(line: str, tag: str) -> frozenset[int] | None:
 
 def ahead() -> list[tuple[str, int | None, str, frozenset[int] | None, frozenset[int] | None]]:
     """The launches registered before this process's own, still waiting for cards, whose
-    candidate cards meet its own; all of them when it has none. One whose registration time
-    cannot be read yet counts as before."""
-    mine = open_files()
+    candidate cards meet its own (``before``); all of them when it has none."""
     regs = launches()
-    own = [(ns, cards) for _, ns, _, cards, _, k in regs if k in mine]
-    if not own:
-        return [reg[:-1] for reg in regs]
-    start, my_cards = min(own, key=lambda o: o[0])
+    own = own_launches(regs)
+    return before(regs, own) if own else [reg[:-1] for reg in regs]
+
+
+def turn() -> tuple[list[str], bool]:
+    """Where this process's launch stands, as ``gpu_wait --ahead`` asks it: the names of the launches ``ahead``
+    that still wait for cards, and whether its own launch waits in line itself (it is in one and has not claimed)."""
+    regs = launches()
+    own = own_launches(regs)
+    line = before(regs, own) if own else [reg[:-1] for reg in regs]
+    return [name for name, *_, holds in line if holds is None], bool(own) and all(reg[4] is None for reg in own)
+
+
+def own_launches(regs: list) -> list:
+    mine = open_files()
+    return [reg for reg in regs if reg[5] in mine]
+
+
+def before(regs: list, own: list) -> list[tuple[str, int | None, str, frozenset[int] | None, frozenset[int] | None]]:
+    """The launches of ``regs`` registered before the earliest of ``own``, still waiting, whose candidate cards meet
+    its own. One whose registration time cannot be read yet counts as before."""
+    start, my_cards = min(((ns, cards) for _, ns, _, cards, _, _ in own), key=lambda o: o[0])
     return [(name, ns, rest, cards, holds) for name, ns, rest, cards, holds, _ in regs
             if holds is None and (ns is None or ns < start) and (cards is None or my_cards is None or cards & my_cards)]
 
@@ -304,11 +319,11 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"[gpu_busy] CUDA {card}: {why or 'claimable'}", file=sys.stderr)
         print(",".join(str(c) for c, why in report.items() if not why) or "-", ",".join(map(str, report)))
     elif args.mode == "ahead":
-        before = ahead()
-        for name, ns, rest, cards, holds in before:
+        line = ahead()
+        for name, ns, rest, cards, holds in line:
             where = f"claimed cards {listed(holds)}" if holds else f"cards {listed(cards)}" if cards else "every card"
             print(f"{name} (registered {stamp(ns)}, {where}, {rest})")
-        sys.exit(1 if any(holds is None for *_, holds in before) else 0)
+        sys.exit(1 if any(holds is None for *_, holds in line) else 0)
     elif args.mode == "claimed":
         claimed(ordinals(args.cards))
     else:

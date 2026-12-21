@@ -79,6 +79,13 @@ def test_a_card_is_claimable_only_with_nobody_on_it(box):
     assert "4242" in report[1] and "MiB used" in report[2]
 
 
+def test_the_mps_server_is_nobody(box):
+    """On a box that runs MPS its server sits on every card: it does not make a card busy."""
+    box["apps"] = [(u, 77, 30, "nvidia-cuda-mps-server") for u in UUID.values()] + [("GPU-b", 4242, 300, "python")]
+    box["used"].update({"GPU-a": 30, "GPU-b": 330, "GPU-c": gpu_busy.IDLE_MB + 30, "GPU-d": 30})
+    assert claimable() == [0, 2, 3]
+
+
 def test_excluded_ecc_and_unlisted_cards_are_out(box):
     box["ecc"] = {1}
     del box["used"]["GPU-c"]                          # CUDA sees it, nvidia-smi does not
@@ -161,6 +168,9 @@ def test_cards_prints_the_claimable_ordinals(box, capsys):
 # ── launches ──────────────────────────────────────────────────────────────────────────
 
 
+SETUP = "gpu_busy.REG_DIR = {reg!r}\ngpu_wait.LOCK_DIR = {locks!r}\n"
+
+
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
     """``gpu_busy.py`` as a command on the four-card box, with the launches in a scratch REG_DIR
@@ -170,8 +180,8 @@ def cli(tmp_path, monkeypatch):
     os.makedirs(gpu_wait.LOCK_DIR, exist_ok=True)
     script = tmp_path / "gpu_busy_cli.py"
     script.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_busy, gpu_wait\n"
-                      f"gpu_busy.REG_DIR = {gpu_busy.REG_DIR!r}\ngpu_wait.LOCK_DIR = {gpu_wait.LOCK_DIR!r}\n"
-                      f"gpu_wait.cuda_uuids = lambda: {UUID!r}\ngpu_busy.main()\n")
+                      + SETUP.format(reg=gpu_busy.REG_DIR, locks=gpu_wait.LOCK_DIR)
+                      + f"gpu_wait.cuda_uuids = lambda: {UUID!r}\ngpu_busy.main()\n")
     return [sys.executable, str(script)]
 
 
@@ -214,8 +224,9 @@ def waiter(tmp_path, box, cli):
     """``gpu_wait.py`` as a command that finds CUDA 1 free and claims it, in the box's LOCK_DIR,
     with the scratch launches' gpu_busy.py; its job sleeps a minute."""
     path = tmp_path / "gpu_wait_cli.py"
-    path.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_wait\n"
-                    f"gpu_wait.LOCK_DIR = {gpu_wait.LOCK_DIR!r}\ngpu_wait.BUSY = {cli[1]!r}\n"
+    path.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_busy, gpu_wait\n"
+                    + SETUP.format(reg=gpu_busy.REG_DIR, locks=gpu_wait.LOCK_DIR)
+                    + f"gpu_wait.BUSY = {cli[1]!r}\ngpu_wait.WAKE_S = 0.1\n"
                     "gpu_wait.ecc_bad_gpus = set\ngpu_wait.query_free_mb = lambda: {1: 40000}\ngpu_wait.main()\n")
     return [sys.executable, str(path), "--need-gb", "1", "--", "sleep", "60"]
 
@@ -300,6 +311,39 @@ def test_only_earlier_launches_that_may_take_my_cards_are_ahead(cli, launch):
         assert outside.returncode == 1 and asked(outside.stdout) == ["later", "mine", "on-1-2", "on-3", "on-all"]
     finally:
         os.close(fd)
+
+
+def test_a_launch_stands_in_line_until_it_has_claimed(tmp_path, cli, launch):
+    """``turn``: the launches ahead that still wait, and whether the caller's own launch waits in line;
+    outside any launch it waits behind every launch that waits and stands in no line."""
+    launch("earlier")
+    claim = shlex.join([*cli, "claimed"])
+    script = tmp_path / "turn.py"
+    script.write_text(f"import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport gpu_busy, gpu_wait\n"
+                      + SETUP.format(reg=gpu_busy.REG_DIR, locks=gpu_wait.LOCK_DIR) + "print(gpu_busy.turn())\n")
+    ask = shlex.join([sys.executable, str(script)])
+    out = launch("later", "sh", "-c", f"{ask} && {claim} 1 && {ask}").communicate(timeout=30)[0]
+    assert out.splitlines() == ["(['earlier'], True)", "(['earlier'], False)"]
+    assert gpu_busy.turn() == (["earlier"], False)
+
+
+def test_gpu_wait_ahead_waits_its_turn(box, cli, launch, waiter):
+    """gpu_wait --ahead under a launch claims nothing while a launch registered before it still
+    waits, and claims as soon as that one is gone, not at its next poll an hour on."""
+    earlier = launch("earlier")
+    mine = launch("mine", *waiter[:4], "--ahead", "--interval-min", "60", *waiter[4:])
+    assert "behind earlier in line" in mine.stdout.readline()
+    time.sleep(0.5)   # it looks every 0.1 s: the free card does not draw it past
+    assert holds_of("mine") is None and claimable() == [0, 1, 2, 3]
+    earlier.kill()
+    earlier.wait()
+    wait_for(lambda: holds_of("mine") == {1})
+
+
+def test_gpu_wait_without_ahead_claims_whoever_waits(box, launch, waiter):
+    launch("earlier")
+    launch("mine", *waiter)
+    wait_for(lambda: holds_of("mine") == {1})
 
 
 def test_a_launch_that_claimed_is_ahead_of_nobody(box, cli, launch, waiter):
