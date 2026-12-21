@@ -136,7 +136,7 @@ def _claims(boot: float) -> list[dict]:
     by_pid: dict[int, dict] = {}
     for card, path, pid in gpu_wait.held_claims():
         claim = by_pid.setdefault(pid, dict(_proc(pid, boot), cuda=[]))
-        written_by, _, job = gpu_wait.read_note(path)
+        written_by, _, _, job = gpu_wait.read_note(path)
         if written_by == pid:
             claim["cmd"] = job[:CMD_CHARS]
         claim["cuda"] = sorted(set(claim["cuda"]) | {card})
