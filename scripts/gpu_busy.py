@@ -34,6 +34,10 @@ is recognised by its command line: a process that did not register is seen only 
 the cards it occupies. ``register`` exits 3 while a launch of that name is alive on the
 box, 2 when ``--exclude`` leaves no card.
 
+For direct launches, specify the exclusions once on gpu_wait.py. Registration derives
+its scope before taking a place in line. Use gpu_wait.py --ahead for FIFO admission.
+  python scripts/gpu_busy.py register <run> -- python scripts/gpu_wait.py --ahead --exclude "$X" -- job
+
 A runner registers its whole launch (the waiter, then the chain under one gpu_wait):
 launches whose candidate cards meet queue first come, first served, a later one behind an
 earlier one while that waits for cards. A later launch goes past an earlier one only when it
@@ -241,6 +245,24 @@ def take(name: str, note: str, cards: frozenset[int] | None) -> int | None:
     return fd
 
 
+def waiter_scope(cmd: list[str], outer: str | None) -> tuple[frozenset[int], int]:
+    """A direct waiter and its registration must name the same CUDA candidates."""
+    start = 1 if os.path.basename(cmd[0]).startswith("python") else 0
+    if len(cmd) <= start or os.path.basename(cmd[start]) != "gpu_wait.py":
+        return ordinals(outer or ""), 1
+    options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    options.add_argument("--exclude")
+    options.add_argument("--num-gpus", type=int, default=1)
+    stop = cmd.index("--") if "--" in cmd else len(cmd)
+    wait, _ = options.parse_known_args(cmd[start + 1:stop])
+    if outer is not None:
+        if wait.exclude is None:
+            cmd[start + 1:start + 1] = ["--exclude", outer]
+        elif ordinals(outer) != ordinals(wait.exclude):
+            raise ValueError("registration and gpu_wait exclusions differ")
+    return ordinals(wait.exclude or outer or ""), wait.num_gpus
+
+
 def register(name: str, cmd: list[str], cards: frozenset[int] | None) -> None:
     fd = take(name, " ".join(cmd), cards)
     if fd is None:
@@ -267,7 +289,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("cards", help="comma-separated CUDA ordinals")
     p = sub.add_parser("register", help="run a command as launch <name> of this box: register <name> [--exclude <set aside>] -- cmd")
     p.add_argument("name")
-    p.add_argument("--exclude", default="", help="comma-separated CUDA ordinals its waiter sets aside")
+    p.add_argument("--exclude", help="comma-separated CUDA ordinals its waiter sets aside")
     argv = sys.argv[1:] if argv is None else argv
     cut = argv.index("--") if "--" in argv else len(argv)
     args, cmd = ap.parse_args(argv[:cut]), argv[cut + 1:]
@@ -292,10 +314,13 @@ def main(argv: list[str] | None = None) -> None:
     else:
         if not cmd:
             ap.error("no command given after --")
-        exclude = ordinals(args.exclude)
+        try:
+            exclude, count = waiter_scope(cmd, args.exclude)
+        except ValueError as e:
+            ap.error(str(e))
         cards = frozenset(gpu_wait.cuda_uuids()) - exclude if exclude else None
-        if cards is not None and not cards:
-            print(f"[gpu_busy] no CUDA ordinal outside --exclude {args.exclude}; not starting {args.name}", file=sys.stderr)
+        if cards is not None and len(cards) < count:
+            print(f"[gpu_busy] no CUDA ordinal set of size {count} outside --exclude {listed(exclude)}; not starting {args.name}", file=sys.stderr)
             sys.exit(2)
         register(args.name, cmd, cards)
 

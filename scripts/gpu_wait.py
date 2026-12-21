@@ -714,6 +714,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--exclude", default="",
                     help="comma-separated CUDA ordinals to skip (NOT nvidia-smi "
                          "indices; they differ where a card is CUDA-invisible)")
+    ap.add_argument("--ahead", action="store_true",
+                    help="wait for earlier overlapping registrations within the same timeout")
     ap.add_argument("--hold", action="store_true",
                     help="while the claim lives, hold each claimed card's free VRAM "
                          "whenever it is idle (gpu_hold.py); the job must start its "
@@ -743,10 +745,21 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(2)
     os.makedirs(LOCK_DIR, exist_ok=True)
 
+    timeout = args.timeout_min * 60
+    if args.ahead:
+        deadline = time.monotonic() + timeout
+        while True:
+            rc = subprocess.run([sys.executable, BUSY, "ahead"], close_fds=False).returncode
+            timeout = max(0, deadline - time.monotonic())
+            if rc == 0:
+                break
+            if rc != 1 or timeout <= 0:
+                ap.error("earlier launch still waiting or registration probe failed")
+            time.sleep(min(timeout, args.interval_min * 60))
     life, heir = os.pipe()   # the claim holders read `life`; the job inherits `heir`
     taken = wait_and_claim_gpus(args.need_gb, num_gpus=args.num_gpus,
                                 interval_s=args.interval_min * 60,
-                                timeout_s=args.timeout_min * 60, exclude=exclude,
+                                timeout_s=timeout, exclude=exclude,
                                 stall_alert_s=args.stall_alert_min * 60,
                                 cmd=cmd, life=life, slots=args.slots)
     if taken is None:
