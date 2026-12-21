@@ -36,4 +36,4 @@ def test_each_run_appends_one_line_to_the_months_log(tmp_path, monkeypatch):
 def test_a_sample_of_this_box_carries_every_part():
     s = hostmem.sample()
     assert set(s) == {"t", "psi", "load1", "mem", "pinned_kB", "nodes", "vm", "top"}
-    assert s["mem"]["MemTotal"] > 0 and s["nodes"] and "full_avg60" in s["psi"]
+    assert set(s["mem"]) == set(hostmem.MEM_KEYS) and s["mem"]["MemTotal"] > 0 and s["nodes"] and "full_avg60" in s["psi"]

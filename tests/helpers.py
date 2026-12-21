@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -89,3 +90,10 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 def fixture_text(name: str) -> str:
     """A pane captured off a live session, kept in fixtures/."""
     return (FIXTURES / name).read_text()
+
+
+def said(stream) -> str:
+    """The next message gpu_wait printed to ``stream``, past the time's own line above it."""
+    when = stream.readline()
+    assert re.fullmatch(r"\[gpu_wait \d{4}-\d\d-\d\d \d\d:\d\d:\d\d[+-]\d\d:\d\d\]\n", when), when
+    return stream.readline()

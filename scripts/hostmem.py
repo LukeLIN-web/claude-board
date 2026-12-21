@@ -8,7 +8,8 @@ answers when it happened and whose processes held the memory then:
   some task (``some``) or every non-idle task (``full``) waited on memory, and
   ``full``'s running total in microseconds.
 - ``mem``: ``/proc/meminfo`` fields in kB. ``MemAvailable`` counts page cache
-  the kernel can drop; ``MemFree`` is what an allocation gets without reclaim.
+  the kernel can drop; ``MemFree`` is what an allocation gets without reclaim, and
+  ``Inactive(file)`` is the page cache reclaim takes first.
 - ``pinned_kB``: pages pinned through ``pin_user_pages`` (pinned host memory such
   as a CUDA-registered buffer): the kernel can neither reclaim nor move them. A
   kernel counter, not one process's exact share.
@@ -37,8 +38,8 @@ import time
 
 VM_KEYS = ("pgscan_direct", "pgscan_kswapd", "allocstall_movable", "compact_stall", "compact_fail",
            "numa_hint_faults", "numa_pages_migrated", "thp_fault_fallback", "pswpout", "oom_kill")
-MEM_KEYS = ("MemTotal", "MemFree", "MemAvailable", "Cached", "Shmem", "AnonPages", "SReclaimable",
-            "SwapTotal", "SwapFree", "Dirty")
+MEM_KEYS = ("MemTotal", "MemFree", "MemAvailable", "Cached", "Inactive(file)", "Shmem", "AnonPages",
+            "SReclaimable", "SwapTotal", "SwapFree", "Dirty")
 TOP = 8
 CMD_CHARS = 120
 

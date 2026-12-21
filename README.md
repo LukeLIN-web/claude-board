@@ -179,7 +179,9 @@ show the cards claimed and the jobs waiting for one through
 `scripts/gpu_wait.py`, which holds a job back until enough cards are free (see
 its docstring, and `scripts/gpu_busy.py` for whose launch goes first). A
 machine whose jobs you want on the page needs a board even with no sessions of
-its own.
+its own. To look back at who held or waited for a card, read
+`~/.claude/fleet_gpulog/` on that machine: one JSONL file a month, a line each
+time the holders change (see `core/gpus.py`).
 
 ## Acknowledgements
 

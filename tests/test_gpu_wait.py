@@ -4,6 +4,7 @@ nvidia-smi and the CUDA probe are stubbed; the claims are real: real holder
 processes holding real flocks, in a lock directory of each test's own.
 """
 import ctypes
+import io
 import os
 import signal
 import subprocess
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import gpu_wait
+from tests.helpers import said
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 CARDS = (0, 1, 2)
@@ -87,7 +89,7 @@ def run(cli):
         p = subprocess.Popen([*cli, "--need-gb", "1", "--num-gpus", str(num_gpus), *args, "--", *job],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, **kw)
         procs.append(p)
-        assert p.stdout.readline().startswith("[gpu_wait] claimed + running on GPU")
+        assert said(p.stdout).startswith("[gpu_wait] claimed + running on GPU")
         return p
     yield start
     for p in procs:
@@ -331,7 +333,7 @@ def test_release_frees_the_cards_named_and_keeps_the_rest_for_the_job(cli, run):
     claimed = holders()
     assert None not in claimed.values()
     r = release(cli, job.pid, 1)
-    assert r.returncode == 0 and r.stdout == "[gpu_wait] released GPU 1 (claimed for: sleep 60)\n"
+    assert r.returncode == 0 and said(io.StringIO(r.stdout)) == "[gpu_wait] released GPU 1 (claimed for: sleep 60)\n"
     assert holders() == {**claimed, 1: None} and gpu_wait.lock_holder(gpu_wait.claim_lock(1)) is None
     assert job.poll() is None
     job.kill()
@@ -359,7 +361,7 @@ def test_a_wait_that_falls_short_keeps_no_claim(cli, caller):
     p = subprocess.Popen([*cli, "--need-gb", "1", "--num-gpus", "4", "--interval-min", "1", "--", "true"],
                          stdout=subprocess.PIPE, text=True, preexec_fn=caller)
     try:
-        assert "no 4 claimable card(s)" in p.stdout.readline()
+        assert "no 4 claimable card(s)" in said(p.stdout)
         wait_for(unclaimed)
         assert p.poll() is None
     finally:
@@ -409,10 +411,10 @@ def test_a_waiting_gpu_wait_takes_a_card_as_soon_as_its_claim_ends(cli, pipes):
                               stdout=subprocess.PIPE, text=True)
     timer = threading.Timer(10, waiter.kill)   # its next poll is an hour away
     try:
-        assert "no 1 claimable card(s)" in waiter.stdout.readline()
+        assert "no 1 claimable card(s)" in said(waiter.stdout)
         timer.start()
         gpu_wait.end(others[1])
-        assert waiter.stdout.readline() == "[gpu_wait] claimed + running on GPU 1\n"
+        assert said(waiter.stdout) == "[gpu_wait] claimed + running on GPU 1\n"
     finally:
         timer.cancel()
         waiter.kill()

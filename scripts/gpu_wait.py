@@ -129,6 +129,7 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 LOCK_DIR = "/tmp/gpu_wait_locks"
 LOCK_NAME = re.compile(r"gpu(\d+)(?:\.s(\d+))?\.lock$")   # card, then slot (none: slot 0)
@@ -214,12 +215,20 @@ def parse_ecc(text: str) -> list[tuple[int, str, int, bool]]:
 _REPORTED: set[str] = set()
 
 
+def _say(msg: str, file=None, flush: bool = True) -> None:
+    """Print ``msg`` under a line with the time, ``[gpu_wait 2026-01-31 09:05:00-08:00]``. The time
+    has a line of its own because launch scripts and log watchers match the messages whole,
+    from ``^\\[gpu_wait\\]`` to ``$``."""
+    now = datetime.now().astimezone().isoformat(sep=" ", timespec="seconds")
+    print(f"[gpu_wait {now}]\n{msg}", file=file, flush=flush)
+
+
 def _say_once(key: str, msg: str) -> None:
     """``[gpu_wait] msg`` on stderr the first time ``key`` comes up this run, not
     on every poll."""
     if key not in _REPORTED:
         _REPORTED.add(key)
-        print(f"[gpu_wait] {msg}", file=sys.stderr, flush=True)
+        _say(f"[gpu_wait] {msg}", file=sys.stderr)
 
 
 # ── the claim protocol ───────────────────────────────────────────────────────────
@@ -543,7 +552,7 @@ def release(job: int, cards: list[int]) -> None:
             if time.monotonic() > deadline:
                 sys.exit(f"[gpu_wait] the claim holder of GPU {card} (pid {pid}) is still there after SIGUSR1")
             time.sleep(0.01)
-        print(f"[gpu_wait] released GPU {card} (claimed for: {cmd})", flush=True)
+        _say(f"[gpu_wait] released GPU {card} (claimed for: {cmd})")
 
 
 def free_mb(slots: int, but: int | None = None) -> dict[int, int]:
@@ -684,7 +693,7 @@ def winner(race: str) -> str:
 
 def wait_and_claim_gpus(need_gb: float, *, num_gpus: int = 1, interval_s: float,
                         timeout_s: float, exclude: tuple[int, ...] = (),
-                        log=print, stall_alert_s: float = STALL_ALERT_S,
+                        log=_say, stall_alert_s: float = STALL_ALERT_S,
                         cmd: list[str], life: int, slots: int = 1, ahead: bool = False,
                         race: str | None = None) -> list[tuple[int, int]] | None:
     """Poll until, with ``ahead``, no launch before this one's still waits (``turn``), the box's
@@ -991,8 +1000,8 @@ def main(argv: list[str] | None = None) -> None:
     try:   # before the wait: a box that cannot build it fails now, not once the cards are claimed
         shim = no_p2p_shim() if args.num_gpus > 1 else None
     except (OSError, subprocess.CalledProcessError) as e:
-        print(f"[gpu_wait] cannot build the no-P2P shim for a {args.num_gpus}-card job ({e}); not starting it",
-              file=sys.stderr, flush=True)
+        _say(f"[gpu_wait] cannot build the no-P2P shim for a {args.num_gpus}-card job ({e}); not starting it",
+             file=sys.stderr)
         sys.exit(2)
     os.makedirs(LOCK_DIR, exist_ok=True)
 
@@ -1006,17 +1015,17 @@ def main(argv: list[str] | None = None) -> None:
     except RaceLost:
         taken = []
     if taken is None:
-        print(f"[gpu_wait] timed out after {args.timeout_min:g} min — no "
-              f"{args.num_gpus} free card(s)", file=sys.stderr, flush=True)
+        _say(f"[gpu_wait] timed out after {args.timeout_min:g} min — no "
+             f"{args.num_gpus} free card(s)", file=sys.stderr)
         sys.exit(2)
     if args.race and not (taken and win(args.race)):
         for _, holder in taken:
             end(holder)
-        print(f"[gpu_wait] {winner(args.race)} runs the job ({race_mark(args.race)}); not running it here",
-              file=sys.stderr, flush=True)
+        _say(f"[gpu_wait] {winner(args.race)} runs the job ({race_mark(args.race)}); not running it here",
+             file=sys.stderr)
         sys.exit(RACE_LOST)
     pin = ",".join(str(g) for g, _ in taken)
-    print(f"[gpu_wait] claimed + running on GPU {pin}", flush=True)
+    _say(f"[gpu_wait] claimed + running on GPU {pin}")
     # gpu_busy finds the launch by the registration fd this process inherited
     subprocess.run([sys.executable, BUSY, "claimed", pin], close_fds=False)
     if args.hold:   # not handed `heir`: a hold must not keep the claim alive
