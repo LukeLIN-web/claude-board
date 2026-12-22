@@ -916,6 +916,28 @@ class ParsePaneMenuTests(unittest.TestCase):
         self.assertIn("This session is 4h 21m old", m["prompt"])
         self.assertNotIn("stale transcript row", m["prompt"])
 
+    def test_rate_limit_options_picker(self):
+        # What a session that hit its usage limit stops on (2.1.354-356). Its
+        # footer is lowercase, unlike the resume picker's.
+        cap = (
+            "  ⎿  You've hit your weekly limit · resets Dec 23, 9pm (America/Los_Angeles)\n\n"
+            "❯ /rate-limit-options\n\n"
+            "────────────\n"
+            "  What do you want to do?\n\n"
+            "  ❯ 1. Stop and wait for limit to reset\n"
+            "    2. Wait here, then continue automatically at Dec 23, 9pm\n"
+            "    3. Switch to usage credits\n\n"
+            "  enter to confirm · esc to cancel\n"
+            "────────────\n"
+        )
+        self.assertTrue(actions._menu_markers_present(cap))
+        self.assertEqual(actions.parse_pane_menu(cap), {
+            "kind": "question", "prompt": "What do you want to do?", "multi": False,
+            "options": [
+                {"num": 1, "label": "Stop and wait for limit to reset"},
+                {"num": 2, "label": "Wait here, then continue automatically at Dec 23, 9pm"},
+                {"num": 3, "label": "Switch to usage credits"}]})
+
     def test_permission_prompt(self):
         cap = (
             "Bash(rm x)\nDo you want to proceed?\n"
