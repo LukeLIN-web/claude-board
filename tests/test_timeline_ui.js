@@ -99,7 +99,8 @@ test('read cursor persists, survives pid changes and expires only for a new repl
 test('inbox groups urgent, stalled and unread once, respects host and excludes hidden cards', () => {
   const { board } = setup();
   board.windows = [completed(), completed({key:'ask', triage:'asking'}),
-    completed({key:'stall', triage:'stalled'}), completed({key:'decision', awaiting_reply:true}),
+    completed({key:'stall', triage:'stalled'}),
+    completed({key:'decision', session_id:'asker', reply_cursor:'question-1', awaiting_reply:true}),
     completed({key:'error', last_error:'failed'}), completed({key:'busy', triage:'working'}),
     completed({key:'hidden', hidden:true}), completed({key:'remote', host:'two'})];
   board.setBoardView('inbox');
@@ -109,7 +110,9 @@ test('inbox groups urgent, stalled and unread once, respects host and excludes h
   assert.deepEqual(Array.from(board.cardGroups, g => [g.name, g.windows.length]),
     [['需要回应', 2], ['需要检查', 2], ['完成未读', 1]]);
   board.markRead(board.windows[0]);
-  assert.equal(board.inboxCount, 4); // Reading does not dismiss a request or an error.
+  assert.equal(board.inboxCount, 4); // Reading does not dismiss a dialog or an error.
+  board.markRead(board.windows[3]);
+  assert.equal(board.inboxCount, 3); // A reply marked 【等 user 定】 leaves once read.
   board.setBoardView('all');
   assert.equal(board.cardGroups[0].windows[0].key, 'busy');
 });

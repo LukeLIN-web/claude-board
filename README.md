@@ -50,8 +50,9 @@ busy/idle flag:
 | ⚪ closeable | completed and idle for a long while |
 
 Switch from **全部会话** (all sessions) to **待处理** (inbox) for requests,
-stalled or failed tasks, and completed replies you haven't read. Reading a
-request does not dismiss it; it stays until the session no longer needs you.
+stalled or failed tasks, and completed replies you haven't read. A permission
+prompt or picker stays until the session no longer needs you; a reply marked
+**【等 user 定】** leaves once read, the same way as 完成未读.
 
 **完成未读** marks an unread completed reply. Reach the end of its loaded
 timeline to mark it read, or click **标为已读**. Only replies to a person's prompt
