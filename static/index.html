@@ -548,7 +548,7 @@
                 <div class="text-xs text-gray-500 truncate" x-text="w.cwd"></div>
                 <div x-show="isUnread(w)" class="flex items-center gap-2 mt-1 text-xs text-blue-600">
                   <span class="inline-block w-1.5 h-1.5 rounded-full bg-blue-500" aria-hidden="true"></span>
-                  <span>完成未读</span>
+                  <span x-text="w.awaiting_reply ? '在问，未读' : '完成未读'"></span>
                   <button @click.stop="markRead(w)" class="ml-auto hover:underline"
                           title="将这条回复标为已读；记录保存在当前浏览器">标为已读</button>
                 </div>
@@ -1561,10 +1561,12 @@ function fleet() {
       return Object.keys(groups).sort((a, b) => a.localeCompare(b))
         .map((name) => ({ name, windows: groups[name] }));
     },
+    // A dialog blocks the session until answered there; a reply marked 【等 user 定】
+    // is answered anywhere (often relayed by a dispatcher), so reading it is enough.
     inboxGroup(w) {
-      if (needsYou(w) || w.awaiting_reply) return '需要回应';
+      if (needsYou(w)) return '需要回应';
       if (w.triage === 'stalled' || w.last_error) return '需要检查';
-      if (this.isUnread(w)) return '完成未读';
+      if (this.isUnread(w)) return w.awaiting_reply ? '需要回应' : '完成未读';
       return '';
     },
     get inboxCount() {
