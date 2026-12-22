@@ -592,8 +592,9 @@ _MENU_MARKERS = (
     ("review", ("Ready to submit your answers",)),  # multiSelect review screen (no footer)
     # Startup "resume from summary vs full" picker — a different footer than
     # the tool-permission menus. "Enter to confirm" marks a choice awaiting an
-    # answer (informational overlays say "Esc to dismiss", not confirm).
-    ("confirm", ("Enter to confirm",)),
+    # answer (informational overlays say "Esc to dismiss", not confirm). Matched
+    # without its E: /rate-limit-options draws "enter to confirm".
+    ("confirm", ("nter to confirm",)),
 )
 
 # Footer / instruction chrome around a menu's options: each marker's lead
