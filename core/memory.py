@@ -108,8 +108,8 @@ def split_frontmatter(text: str) -> tuple[dict, str]:
 def memory_detail(name: str) -> Optional[dict]:
     """The memory file `name` (its file stem), from the first project that has
     one, read whole; None if none does."""
-    for proj_dir in PROJECTS_DIR.iterdir():
-        f = proj_dir / "memory" / f"{name}.md"
+    for mem_dir in PROJECTS_DIR.glob("*/memory"):
+        f = mem_dir / f"{name}.md"
         if f.exists():
             break
     else:
@@ -126,13 +126,10 @@ def memory_detail(name: str) -> Optional[dict]:
 
 def list_memories(project_slug: Optional[str] = None) -> dict:
     """Return memories grouped by type for a project."""
-    if not PROJECTS_DIR.exists():
-        return {"groups": {}, "total": 0}
-
-    projects = [PROJECTS_DIR / project_slug] if project_slug else PROJECTS_DIR.iterdir()
+    mem_dirs = ([PROJECTS_DIR / project_slug / "memory"] if project_slug
+                else PROJECTS_DIR.glob("*/memory"))
     groups: dict[str, list[dict]] = {}
-    for proj_dir in projects:
-        mem_dir = proj_dir / "memory"
+    for mem_dir in mem_dirs:
         if not mem_dir.is_dir():
             continue
         index_names = _parse_memory_index(mem_dir / "MEMORY.md")
@@ -152,7 +149,7 @@ def list_memories(project_slug: Optional[str] = None) -> dict:
                 "type": mem_type,
                 "path": str(f),
                 "content_preview": body[:500],
-                "project_slug": proj_dir.name,
+                "project_slug": mem_dir.parent.name,
                 "in_memory_index": f.stem in index_names,
             })
 

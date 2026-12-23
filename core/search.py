@@ -82,15 +82,18 @@ def _extract_text(d: dict) -> str:
         return d.get("content") or ""
     if t in ("user", "assistant"):  # Claude Code
         content = (d.get("message") or {}).get("content")
-    elif t in ("event_msg", "response_item"):  # Codex
-        content = (d.get("payload") or {}).get("content")
+    elif t in ("event_msg", "response_item"):
+        # Codex: a message's parts are on the payload, or on the item a newer
+        # build's `item_completed` carries; an older build's event is flat text.
+        p = d.get("payload") or {}
+        content = p.get("message") or (p.get("item") or p).get("content")
     else:
         return ""
     if t in ("user", "event_msg") and isinstance(content, str):
         return content
     for c in content if isinstance(content, list) else ():
         kind = c.get("type") if isinstance(c, dict) else None
-        if kind == "text":
+        if kind in ("text", "Text", "input_text"):
             return c.get("text") or ""
         if kind == "output_text":
             return (c.get("text") or "")[:500]
