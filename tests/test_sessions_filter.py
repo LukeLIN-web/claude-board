@@ -1,82 +1,69 @@
 """Tests for the machine-local cwd visibility filter in core/sessions.py."""
 import json
 import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from core import codex, search, sessions
-from tests.helpers import codex_rollout, queue_op, scratch_dir, user_row, write_jsonl
-
-
-def _load_filters(include: str = "", exclude: str = "") -> None:
-    """Load the cwd filter from exactly these two values, nothing ambient.
-
-    Both vars are always patched, and the default is "" — no filtering. Setting
-    only the one a test is about (with `clear=False`) is not enough: run.sh
-    exports CLAUDE_FLEET_CWD_INCLUDE out of .env.local, and the Claude sessions
-    the board spawns inherit it — which is where these tests get run. A test that
-    set only EXCLUDE then ran against the board's own allowlist and failed on the
-    machine the board was running on.
-    """
-    with mock.patch.dict("os.environ",
-                         {"CLAUDE_FLEET_CWD_INCLUDE": include,
-                          "CLAUDE_FLEET_CWD_EXCLUDE": exclude},
-                         clear=False):
-        sessions._reload_cwd_filters()
+from core import codex, history, search, sessions
+from tests.helpers import codex_rollout, cwd_filter, queue_op, scratch_dir, user_row, write_jsonl
 
 
 class CwdFilterTests(unittest.TestCase):
-    def tearDown(self):
-        _load_filters()  # no filtering, so other tests are unaffected
+    def test_the_environment_sets_it(self):
+        env = {**os.environ, "CLAUDE_FLEET_CWD_INCLUDE": "/a:/b/", "CLAUDE_FLEET_CWD_EXCLUDE": "/c"}
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "from core import sessions; print(sessions._CWD_INCLUDE, sessions._CWD_EXCLUDE)"],
+            env=env, cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "['/a', '/b'] ['/c']", out.stderr)
 
     def test_no_env_shows_everything(self):
-        _load_filters()
         self.assertTrue(sessions._cwd_visible("/home/u/workspace/x"))
         self.assertTrue(sessions._cwd_visible("/anything"))
 
     def test_include_allowlist(self):
-        _load_filters(include="/shared/ws/proj/")
+        cwd_filter(self, include="/shared/ws/proj/")
         self.assertTrue(sessions._cwd_visible("/shared/ws/proj/board"))
         self.assertTrue(sessions._cwd_visible("/shared/ws/proj"))
         self.assertFalse(sessions._cwd_visible("/home/u/workspace/x"))
 
     def test_include_respects_path_boundary(self):
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         # A sibling dir that merely shares the prefix string must not match.
         self.assertFalse(sessions._cwd_visible("/shared/ws/proj-evil"))
 
     def test_exclude_denylist(self):
-        _load_filters(exclude="/home/u/workspace")
+        cwd_filter(self, exclude="/home/u/workspace")
         self.assertFalse(sessions._cwd_visible("/home/u/workspace/x"))
         self.assertTrue(sessions._cwd_visible("/shared/ws/proj/board"))
 
     def test_exclude_wins_over_include(self):
-        _load_filters(include="/shared", exclude="/shared/ws/secret")
+        cwd_filter(self, include="/shared", exclude="/shared/ws/secret")
         self.assertTrue(sessions._cwd_visible("/shared/ws/proj"))
         self.assertFalse(sessions._cwd_visible("/shared/ws/secret/x"))
 
     def test_multiple_prefixes(self):
-        _load_filters(include="/a/b:/c/d,/e/f")
+        cwd_filter(self, include="/a/b:/c/d,/e/f")
         for p in ("/a/b/x", "/c/d/y", "/e/f/z"):
             self.assertTrue(sessions._cwd_visible(p))
         self.assertFalse(sessions._cwd_visible("/g/h"))
 
     def test_root_prefix_covers_everything(self):
         # normpath("/") is "/", and "/" + os.sep matched nothing at all.
-        _load_filters(include="/")
+        cwd_filter(self, include="/")
         self.assertTrue(sessions._cwd_visible("/home/u/workspace/x"))
         self.assertTrue(sessions.slug_visible("-home-u-workspace-x"))
-        _load_filters(exclude="/")
+        cwd_filter(self, exclude="/")
         self.assertFalse(sessions._cwd_visible("/home/u/workspace/x"))
         self.assertFalse(sessions.slug_visible("-home-u-workspace-x"))
 
 
 class SlugFilterTests(unittest.TestCase):
-    def tearDown(self):
-        _load_filters()
-
     def test_slug_matches_cwd_filter(self):
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         # slug form of an allowed cwd is visible...
         self.assertTrue(sessions.slug_visible("-shared-ws-proj-board"))
         # ...a sibling sharing the string prefix is not (boundary on "-")...
@@ -91,9 +78,6 @@ class TranscriptFilterTests(unittest.TestCase):
     def setUp(self):
         self.root = scratch_dir()
 
-    def tearDown(self):
-        _load_filters()
-
     def _transcript(self, slug, cwd):
         """A transcript in projects/<slug>/ whose rows record `cwd` — none
         when it is "" — behind a first row that names no cwd at all."""
@@ -103,7 +87,7 @@ class TranscriptFilterTests(unittest.TestCase):
     def test_a_sibling_that_extends_the_name_is_not_inside(self):
         # The same boundary test_include_respects_path_boundary holds for a cwd.
         # Its slug "-shared-ws-proj-evil" reads as under "-shared-ws-proj".
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         evil = self._transcript("-shared-ws-proj-evil", "/shared/ws/proj-evil")
         inside = self._transcript("-shared-ws-proj-evil2", "/shared/ws/proj/evil2")
         self.assertTrue(sessions.slug_visible("-shared-ws-proj-evil"))  # the lossy one
@@ -111,12 +95,11 @@ class TranscriptFilterTests(unittest.TestCase):
         self.assertTrue(sessions.transcript_visible(inside))
 
     def test_no_cwd_row_falls_back_to_the_slug(self):
-        _load_filters(exclude="/home/u/workspace")
+        cwd_filter(self, exclude="/home/u/workspace")
         p = self._transcript("-home-u-workspace-x", "")
         self.assertFalse(sessions.transcript_visible(p))
 
     def test_no_filter_reads_nothing(self):
-        _load_filters()
         self.assertTrue(sessions.transcript_visible(self.root / "missing" / "s.jsonl"))
 
     def test_a_codex_rollout_is_judged_on_the_cwd_its_session_meta_records(self):
@@ -124,10 +107,10 @@ class TranscriptFilterTests(unittest.TestCase):
         # slug, an allowlist hid every rollout and an exclude list none.
         inside = codex_rollout(self.root, "019a0001", "/shared/ws/proj/x")
         evil = codex_rollout(self.root, "019a0002", "/shared/ws/proj-evil")
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         self.assertTrue(sessions.transcript_visible(inside))
         self.assertFalse(sessions.transcript_visible(evil))
-        _load_filters(exclude="/shared/ws/proj")
+        cwd_filter(self, exclude="/shared/ws/proj")
         self.assertFalse(sessions.transcript_visible(inside))
         self.assertTrue(sessions.transcript_visible(evil))
 
@@ -139,9 +122,6 @@ class CodexCardFilterTests(unittest.TestCase):
 
     def setUp(self):
         self.root = scratch_dir()
-
-    def tearDown(self):
-        _load_filters()
 
     def _cards(self, cwd, rollout=None):
         """The Codex cards for one `codex` TUI on pts/4 running in `cwd` and
@@ -156,7 +136,7 @@ class CodexCardFilterTests(unittest.TestCase):
             return codex.list_codex_windows()
 
     def test_a_card_outside_the_allowlist_is_hidden(self):
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         self.assertEqual([w.cwd for w in self._cards("/shared/ws/proj/x")],
                          ["/shared/ws/proj/x"])
         self.assertEqual(self._cards("/shared/ws/proj-evil"), [])
@@ -164,7 +144,7 @@ class CodexCardFilterTests(unittest.TestCase):
     def test_a_card_whose_rollout_records_a_hidden_cwd_is_hidden(self):
         # `codex resume --all` run in a shown dir, on a hidden dir's session:
         # the card would serve that rollout's timeline.
-        _load_filters(exclude="/shared/ws/secret")
+        cwd_filter(self, exclude="/shared/ws/secret")
         secret = codex_rollout(self.root, "019a0003", "/shared/ws/secret")
         shown = codex_rollout(self.root, "019a0004", "/shared/ws/proj")
         self.assertEqual(self._cards("/shared/ws/proj", secret), [])
@@ -175,16 +155,13 @@ class CodexCardFilterTests(unittest.TestCase):
 class CodexSearchFilterTests(unittest.TestCase):
     """Search hits from a Codex rollout obey the cwd filter on the cwd it records."""
 
-    def tearDown(self):
-        _load_filters()
-
     def test_hits_from_a_hidden_rollout_are_dropped(self):
         root = scratch_dir()
         row = {"type": "event_msg", "payload": {"type": "user_message", "message": "the plans"}}
         secret = codex_rollout(root, "019a0005", "/shared/ws/secret", [row])
         shown = codex_rollout(root, "019a0006", "/shared/ws/proj", [row])
         lines = {2: json.dumps(row)}
-        _load_filters(exclude="/shared/ws/secret")
+        cwd_filter(self, exclude="/shared/ws/secret")
         # Search drops hidden files when it lists the files rg matched (`rg -l`),
         # before it reads any hits out of them; stand in for that listing.
         listed = mock.Mock(stdout=f"{secret}\0{shown}\0".encode())
@@ -200,12 +177,7 @@ class CodexSearchFilterTests(unittest.TestCase):
 class HistoryFilterTests(unittest.TestCase):
     """history.list_sessions must drop sessions whose project is hidden."""
 
-    def tearDown(self):
-        _load_filters()
-
     def test_list_sessions_drops_hidden_projects(self):
-        from core import history
-
         def mk(sid, project):
             return history.HistorySession(
                 session_id=sid, project=project, project_name=project.rsplit("/", 1)[-1],
@@ -218,7 +190,7 @@ class HistoryFilterTests(unittest.TestCase):
             mk("a", "/shared/ws/proj/board"),
             mk("b", "/home/u/other/lingbot-va"),
         ]
-        _load_filters(include="/shared/ws/proj")
+        cwd_filter(self, include="/shared/ws/proj")
         with mock.patch.object(history, "_build_index", return_value=fake), \
              mock.patch.object(history, "_cache", []), \
              mock.patch.object(history, "_cache_ts", 0):

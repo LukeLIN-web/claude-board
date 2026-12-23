@@ -63,18 +63,8 @@ def _parse_prefixes(env_value: str) -> list[str]:
 #                             these path prefixes are shown.
 #   CLAUDE_FLEET_CWD_EXCLUDE — sessions under any of these prefixes are hidden.
 # Exclude wins over include. Both are colon/comma-separated prefix lists.
-_CWD_INCLUDE: list[str] = []
-_CWD_EXCLUDE: list[str] = []
-
-
-def _reload_cwd_filters() -> None:
-    """(Re)read the cwd filter env vars. Called at import; exposed for tests."""
-    global _CWD_INCLUDE, _CWD_EXCLUDE
-    _CWD_INCLUDE = _parse_prefixes(os.environ.get("CLAUDE_FLEET_CWD_INCLUDE", ""))
-    _CWD_EXCLUDE = _parse_prefixes(os.environ.get("CLAUDE_FLEET_CWD_EXCLUDE", ""))
-
-
-_reload_cwd_filters()
+_CWD_INCLUDE = _parse_prefixes(os.environ.get("CLAUDE_FLEET_CWD_INCLUDE", ""))
+_CWD_EXCLUDE = _parse_prefixes(os.environ.get("CLAUDE_FLEET_CWD_EXCLUDE", ""))
 
 
 def _under(cwd: str, prefix: str) -> bool:

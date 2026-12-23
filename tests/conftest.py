@@ -30,6 +30,11 @@ import gpu_busy  # noqa: E402
 import gpu_hold  # noqa: E402
 import gpu_wait  # noqa: E402
 
+# A board's own settings, inherited when the run starts from one of its sessions.
+# Here, not in pytest_configure: tests/live/conftest.py imports core before that.
+os.environ.pop("CLAUDE_FLEET_CWD_INCLUDE", None)
+os.environ.pop("CLAUDE_FLEET_CWD_EXCLUDE", None)
+
 _fake_home: str | None = None
 _tmux_socket: str | None = None
 
@@ -51,9 +56,6 @@ def pytest_configure(config):
     _fake_home = tempfile.mkdtemp(prefix="claude-board-tests-")
     os.environ["HOME"] = _fake_home
     os.environ["CLAUDE_FLEET_HOME"] = _fake_home
-    # A board's own settings, inherited when the run starts from one of its sessions.
-    os.environ.pop("CLAUDE_FLEET_CWD_INCLUDE", None)
-    os.environ.pop("CLAUDE_FLEET_CWD_EXCLUDE", None)
     # Where tests/helpers.py makes its scratch files: named apart from HOME so a
     # test module run without this conftest writes to the system temp dir, never
     # into whatever real home it found.

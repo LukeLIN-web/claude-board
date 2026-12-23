@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 from unittest import mock
 
 import app as appmod
-from core import history, opencode, search, sessions
-from tests.helpers import scratch_dir, user_row, write_jsonl
+from core import history, opencode, search
+from tests.helpers import cwd_filter, scratch_dir, user_row, write_jsonl
 
 
 def _has_ripgrep() -> bool:
@@ -68,20 +68,12 @@ class RipgrepTests(unittest.TestCase):
 
 @unittest.skipUnless(_has_ripgrep(), "no ripgrep: neither rg nor a native claude on PATH")
 class _Transcripts(unittest.TestCase):
-    """A scratch projects/ and Codex sessions/ for search to run over, with the
-    cwd filter off (run.sh exports one, and the board's sessions inherit it)."""
+    """A scratch projects/ and Codex sessions/ for search to run over."""
 
     def setUp(self):
         root = scratch_dir()
         self.projects = root / "projects"
         self.projects.mkdir()
-        env = mock.patch.dict(os.environ, {"CLAUDE_FLEET_CWD_INCLUDE": "",
-                                           "CLAUDE_FLEET_CWD_EXCLUDE": ""})
-        env.start()
-        # Cleanups run last-in first-out: the env goes back, then is re-read.
-        self.addCleanup(sessions._reload_cwd_filters)
-        self.addCleanup(env.stop)
-        sessions._reload_cwd_filters()
         for p in (mock.patch.object(search, "PROJECTS_DIR", self.projects),
                   mock.patch.object(search, "CODEX_SESSIONS_DIR", root / "codex")):
             p.start()
@@ -201,10 +193,8 @@ class NewestHitsTests(_Transcripts):
         for i in range(3):
             self.written_at(f"hidden{i}", T0 + 3600 + i, cwd="/tmp/hidden/p")
         self.written_at("shown", T0, hits=2, cwd="/tmp/proj")
-        with mock.patch.dict(os.environ, {"CLAUDE_FLEET_CWD_EXCLUDE": "/tmp/hidden"}):
-            sessions._reload_cwd_filters()
-            hits = search.search("needle", limit=2)
-        sessions._reload_cwd_filters()
+        cwd_filter(self, exclude="/tmp/hidden")
+        hits = search.search("needle", limit=2)
         self.assertEqual([h["session_id"] for h in hits], ["shown", "shown"])
 
 

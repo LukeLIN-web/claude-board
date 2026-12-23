@@ -17,7 +17,8 @@ import fastapi
 import pydantic
 
 import app as appmod
-from tests.helpers import assistant_row, codex_rollout, make_window, scratch_dir, user_row, write_jsonl
+from tests.helpers import (assistant_row, codex_rollout, cwd_filter, make_window, scratch_dir,
+                           user_row, write_jsonl)
 
 # Everything _enriched_snapshot reads besides the cards themselves, each at a
 # value that adds nothing to a card: no hmz runs, no shells, no permission
@@ -88,16 +89,7 @@ class RequestModelTests(unittest.TestCase):
 
 
 class CreateRouteTests(unittest.TestCase):
-    """Dispatch only. The route guards on the machine-local cwd filter first, so
-    these say the cwd is visible rather than inheriting whether this machine's
-    `CLAUDE_FLEET_CWD_INCLUDE` happens to cover /tmp — it doesn't, which is what
-    used to fail them here and pass them on a box with no filter set. The guard
-    itself is `test_hidden_cwd_is_refused` below."""
-
-    def setUp(self):
-        p = mock.patch.object(appmod.sessions, "_cwd_visible", return_value=True)
-        p.start()
-        self.addCleanup(p.stop)
+    """Dispatch only; the cwd filter's guard is `test_hidden_cwd_is_refused` below."""
 
     def test_dispatches_to_create_session(self):
         for body, platform, args in (({}, "claude", []), ({"platform": "codex"}, "codex", []),
@@ -147,11 +139,7 @@ class HistoryTimelineVisibilityTests(unittest.TestCase):
         self.root = scratch_dir()
         write_jsonl([user_row("secret plans", "2026-09-08T20:40:00Z", cwd="/shared/ws/proj-evil")],
                     self.root / "-shared-ws-proj-evil" / "sid1.jsonl")
-        env = mock.patch.dict("os.environ", {"CLAUDE_FLEET_CWD_INCLUDE": "/shared/ws/proj",
-                                             "CLAUDE_FLEET_CWD_EXCLUDE": ""})
-        env.start()
-        appmod.sessions._reload_cwd_filters()
-        self.addCleanup(lambda: (env.stop(), appmod.sessions._reload_cwd_filters()))
+        cwd_filter(self, include="/shared/ws/proj")
         p = mock.patch.object(appmod.sessions, "PROJECTS_DIR", self.root)
         p.start()
         self.addCleanup(p.stop)
@@ -188,13 +176,9 @@ class HistoryTimelineContextTests(unittest.TestCase):
 
 
 def _allow_only(test, include):
-    """Run `test` under CLAUDE_FLEET_CWD_INCLUDE=`include` and no exclude list,
-    with an empty ~/.claude/projects, so the archive timeline reaches past it."""
-    env = mock.patch.dict("os.environ", {"CLAUDE_FLEET_CWD_INCLUDE": include,
-                                         "CLAUDE_FLEET_CWD_EXCLUDE": ""})
-    env.start()
-    appmod.sessions._reload_cwd_filters()
-    test.addCleanup(lambda: (env.stop(), appmod.sessions._reload_cwd_filters()))
+    """Run `test` with only `include` visible and
+    an empty ~/.claude/projects, so the archive timeline reaches past it."""
+    cwd_filter(test, include=include)
     p = mock.patch.object(appmod.sessions, "PROJECTS_DIR", scratch_dir())
     p.start()
     test.addCleanup(p.stop)

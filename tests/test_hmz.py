@@ -356,7 +356,7 @@ class TestQuestion(unittest.TestCase):
 
     def _ask(self, screen, status="idle"):
         with _showing(screen):
-            return hmz.question(_window(status=status))
+            return hmz.held(_window(status=status))[:2]
 
     def test_the_first_start_question(self):
         self.assertEqual(self._ask(self.REPORTS), self.ASKED)
@@ -610,17 +610,13 @@ class TestClear(_HmzHomeTest):
     @contextlib.contextmanager
     def _running(self, epic, started_ms=0, others={}):
         """hmz 7 is up in CWD since `started_ms`, the newest run there `epic`,
-        with the processes `others` beside it and no cwd filter."""
+        with the processes `others` beside it."""
         table = {7: sessions.Proc(1, "Sl+", "pts/1", "hmz", TUI), **others}
-        env = {"CLAUDE_FLEET_CWD_INCLUDE": "", "CLAUDE_FLEET_CWD_EXCLUDE": ""}
-        self.addCleanup(sessions._reload_cwd_filters)
-        with mock.patch.dict(os.environ, env), \
-             mock.patch.object(hmz, "proc_table", return_value=table), \
+        with mock.patch.object(hmz, "proc_table", return_value=table), \
              mock.patch.object(hmz, "_pid_alive", return_value=True), \
              mock.patch.object(hmz, "_proc_start_ms", return_value=started_ms), \
              mock.patch.object(hmz, "_latest_epic", return_value=epic), \
              mock.patch.object(hmz.os, "readlink", return_value=self.CWD):
-            sessions._reload_cwd_filters()
             yield
 
     def test_the_card_is_idle_from_the_clear(self):

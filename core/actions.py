@@ -1119,7 +1119,7 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
     # Not Esc'd away like Claude's overlays: what it asks (whether to send error
     # reports, whether to save) is the user's to answer.
     if w.platform == "hmz":
-        asked, keys = hmz.question(w)
+        asked, keys, _ = hmz.held(w)
         if asked:
             return {"ok": False,
                     "error": f"send blocked: hmz is asking “{asked}” ({keys}) — "
