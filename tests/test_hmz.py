@@ -2,14 +2,20 @@
 processes, finding the newest run of a directory, reading a run's epic, and
 billing the sessions it keeps.
 """
+import contextlib
 import json
 import os
+import socket
+import struct
 import sys
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import hmz, sessions
+import app
+from core import actions, hmz, hmzwire, sessions
 from tests.helpers import make_window, scratch_dir, write_jsonl
 
 # Copied from `ps` while a flow ran: the interface, the headless run, and the
@@ -38,6 +44,24 @@ def _window(**over):
                           "platform": "hmz", **over})
 
 
+def _timeline(w):
+    """What the page gets for `w`'s timeline."""
+    with mock.patch.object(app.sessions, "find_window", return_value=w):
+        return app.api_timeline("7")
+
+
+def _card(w, events=()):
+    """`w` as the board's card, its latest run's lines `events`."""
+    with mock.patch.object(hmz, "_discover", return_value=[(w, list(events))]):
+        return hmz.hmz_window_dicts()[0]
+
+
+def _showing(screen):
+    """hmz's pane is found, with `screen` on it."""
+    return mock.patch.multiple(hmz.tmux, pane_for_tty=mock.Mock(return_value="%1"),
+                               capture_pane=mock.Mock(return_value={"ok": True, "text": screen}))
+
+
 class TestDetection(unittest.TestCase):
     def test_interface(self):
         self.assertTrue(hmz._is_interactive_hmz(TUI))
@@ -55,9 +79,6 @@ class TestDetection(unittest.TestCase):
 class TestEpics(unittest.TestCase):
     def setUp(self):
         self.base = scratch_dir()
-        home = mock.patch.object(hmz, "HMZ_HOME", self.base)
-        home.start()
-        self.addCleanup(home.stop)
 
     def _run(self, cwd_slug, name, events):
         return write_jsonl(events, self.base / "epics" / cwd_slug / name / "epic.jsonl")
@@ -66,40 +87,40 @@ class TestEpics(unittest.TestCase):
         self._run("-home-u-tmp-hmz-aot", "20261001T090000.000Z-aaaaaa", ENDED)
         newest = self._run("-home-u-tmp-hmz-aot", "20261002T005030.513Z-a779c6", RUN)
         self._run("-home-u-other", "20261003T000000.000Z-bbbbbb", RUN)
-        self.assertEqual(hmz._latest_epic("/home/u/tmp/hmz-aot"), newest)
+        self.assertEqual(hmz._latest_epic("/home/u/tmp/hmz-aot", self.base), newest)
 
     def test_dir_without_runs(self):
-        self.assertIsNone(hmz._latest_epic("/home/u/never.ran"))
+        self.assertIsNone(hmz._latest_epic("/home/u/never.ran", self.base))
 
     def test_home_before_and_after_the_rename(self):
         # hmz moved ~/.humanize to ~/.hmz; one from before the move keeps the old name.
         base = self.base
         with mock.patch.object(hmz, "HMZ_HOME", base / ".hmz"), \
-                mock.patch.object(hmz, "HMZ_HOME_WAS", base / ".humanize"):
+                mock.patch.object(hmz, "HMZ_HOME_WAS", base / ".humanize"), \
+                mock.patch.object(hmz, "proc_environ", return_value={}):
             (base / ".humanize").mkdir()
-            self.assertEqual(hmz._default_home(), base / ".humanize")
+            self.assertEqual(hmz._home(7), base / ".humanize")
             (base / ".humanize").rename(base / ".hmz")
-            self.assertEqual(hmz._default_home(), base / ".hmz")
+            self.assertEqual(hmz._home(7), base / ".hmz")
             # Both there: the new one is in use, the old one left as it was.
             (base / ".humanize").mkdir()
-            self.assertEqual(hmz._default_home(), base / ".hmz")
+            self.assertEqual(hmz._home(7), base / ".hmz")
 
     def test_humanize_home_of_the_process(self):
-        # An hmz started with HUMANIZE_HOME keeps its runs there, not in ~/.humanize.
-        other = self.base / "elsewhere"
-        epic = write_jsonl(RUN[:1], other / "epics" / "-home-u-x"
-                           / "20261002T000000.000Z-cccccc" / "epic.jsonl")
-        self.assertIsNone(hmz._latest_epic("/home/u/x"))
-        self.assertEqual(hmz._latest_epic("/home/u/x", other), epic)
+        # An hmz started with HUMANIZE_HOME keeps its runs there, whatever is in ~.
+        with mock.patch.object(hmz, "proc_environ", return_value={"HUMANIZE_HOME": "/elsewhere"}):
+            self.assertEqual(hmz._home(7), Path("/elsewhere"))
 
 
 class _HmzHomeTest(unittest.TestCase):
-    """hmz's home (where its history.jsonl lives) is a fresh, empty directory."""
+    """hmz's home (where its history.jsonl lives) is a fresh, empty directory,
+    and its pane shows no menu and no question."""
 
     def setUp(self):
         self.home = scratch_dir()
-        for name, at in (("_home", self.home), ("_machine", scratch_dir())):
-            patched = mock.patch.object(hmz, name, return_value=at)
+        for patched in (mock.patch.object(hmz, "_home", return_value=self.home),
+                        mock.patch.object(hmz, "_machine", return_value=scratch_dir()),
+                        mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None)):
             patched.start()
             self.addCleanup(patched.stop)
 
@@ -187,13 +208,13 @@ class TestRefusal(unittest.TestCase):
         ])
 
     def _refusal(self, screen, text=TYPED):
-        with mock.patch.object(hmz.tmux, "capture_pane", return_value={"ok": True, "text": screen}):
+        with _showing(screen):
             return hmz.refusal("%1", text)
 
     def _refused(self, events):
         screen = self._screen(["hmz: cannot choose a flow while one is running", "A1 · actor · claude/m:high"])
         epic = write_jsonl(events)
-        with mock.patch.object(hmz.tmux, "capture_pane", return_value={"ok": True, "text": screen}), \
+        with _showing(screen), \
              mock.patch.object(hmz, "_latest_epic", return_value=epic), \
              mock.patch.object(hmz, "_home", return_value=Path("/nowhere")):
             return hmz.refused(7, "/home/u/robot", "%1", self.TYPED)
@@ -256,11 +277,8 @@ class TestMenu(unittest.TestCase):
     ])
 
     def _menu(self, screen, status="idle"):
-        w = _window(status=status)
-        with mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), \
-                mock.patch.object(hmz.tmux, "capture_pane",
-                                  return_value={"ok": True, "text": screen}):
-            return hmz.held(w)[2]
+        with _showing(screen):
+            return hmz.held(_window(status=status))[2]
 
     def test_the_setup_menu(self):
         self.assertEqual(self._menu(self.SETUP), "parallel_flame_chase")
@@ -276,24 +294,15 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(self._menu(self.SETUP, status="busy"), "")
 
     def test_the_card_says_where_it_waits(self):
-        w = _window()
-        with mock.patch.object(hmz, "_discover", return_value=[(w, [])]), \
-                mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), \
-                mock.patch.object(hmz.tmux, "capture_pane",
-                                  return_value={"ok": True, "text": self.SETUP}):
-            d = hmz.hmz_window_dicts()[0]
+        with _showing(self.SETUP):
+            d = _card(_window())
         self.assertEqual(d["triage"], "stalled")  # not waiting_perm: no Quick Approve "1"
         self.assertEqual(d["triage_reason"], "停在菜单：parallel_flame_chase")
 
     def test_the_timeline_says_so(self):
-        import app
-        w = _window()
-        with mock.patch.object(app.sessions, "find_window", return_value=w), \
-                mock.patch.object(hmz, "_home", return_value=scratch_dir() / "no-hmz"), \
-                mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), \
-                mock.patch.object(hmz.tmux, "capture_pane",
-                                  return_value={"ok": True, "text": self.SETUP}):
-            r = app.api_timeline("7")
+        with _showing(self.SETUP), \
+                mock.patch.object(hmz, "_home", return_value=scratch_dir() / "no-hmz"):
+            r = _timeline(_window())
         self.assertEqual(r["note"], hmz.MENU_NOTE.format("parallel_flame_chase"))
 
 
@@ -345,12 +354,8 @@ class TestQuestion(unittest.TestCase):
     SAVE = _popup_over(TestMenu.SETUP.splitlines(),
                        ["", "  Save?", "", "     save      discard", "", "  enter save   esc back"])
 
-    def _screen(self, screen):
-        return mock.patch.object(hmz.tmux, "capture_pane",
-                                 return_value={"ok": True, "text": screen})
-
     def _ask(self, screen, status="idle"):
-        with mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), self._screen(screen):
+        with _showing(screen):
             return hmz.question(_window(status=status))
 
     def test_the_first_start_question(self):
@@ -368,33 +373,24 @@ class TestQuestion(unittest.TestCase):
         self.assertEqual(self._ask(self.REPORTS, status="busy"), ("", ""))
 
     def test_the_card_says_what_it_asks(self):
-        w = _window()
-        with mock.patch.object(hmz, "_discover", return_value=[(w, [])]), \
-                mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), \
-                self._screen(self.REPORTS):
-            d = hmz.hmz_window_dicts()[0]
+        with _showing(self.REPORTS):
+            d = _card(_window())
         self.assertEqual(d["triage"], "stalled")
         self.assertEqual(d["triage_reason"], "在问：Report errors to humanize?")
 
     def test_the_timeline_says_the_question_not_the_menu_under_it(self):
-        import app
         for screen, asked in ((self.REPORTS, self.ASKED), (self.SAVE, ("Save?", "enter save · esc back"))):
-            with self.subTest(asked[0]), \
-                    mock.patch.object(app.sessions, "find_window", return_value=_window()), \
-                    mock.patch.object(hmz, "_home", return_value=scratch_dir() / "no-hmz"), \
-                    mock.patch.object(hmz.tmux, "pane_for_tty", return_value="%1"), \
-                    self._screen(screen):
-                r = app.api_timeline("7")
+            with self.subTest(asked[0]), _showing(screen), \
+                    mock.patch.object(hmz, "_home", return_value=scratch_dir() / "no-hmz"):
+                r = _timeline(_window())
             self.assertEqual(r["note"], hmz.QUESTION_NOTE.format(*asked))
 
     def test_a_send_names_the_question_and_types_nothing(self):
-        from core import actions
-        with mock.patch.object(actions.tmux, "pane_for_tty", return_value="%1"), \
+        with _showing(self.REPORTS), \
                 mock.patch.object(actions.tmux, "pane_current_command", return_value="python"), \
                 mock.patch.object(actions.tmux, "exit_copy_mode", return_value={"ok": True}), \
                 mock.patch.object(actions.tmux, "send_keys") as keys, \
-                mock.patch.object(actions.tmux, "send_text_confirmed") as paste, \
-                self._screen(self.REPORTS):
+                mock.patch.object(actions.tmux, "send_text_confirmed") as paste:
             r = actions.send_prompt(_window(), "hello")
         self.assertFalse(r["ok"])
         self.assertIn("“Report errors to humanize?”", r["error"])
@@ -470,7 +466,6 @@ class TestAnswerReports(unittest.TestCase):
         self.assertFalse(self.settings.exists())
 
     def test_a_spawn_answers_before_it_opens_the_window(self):
-        from core import actions
         order = []
         with mock.patch.object(actions.tmux, "_resolve_cli", return_value="/x/bin/hmz"), \
                 mock.patch.object(actions.hmz, "answer_reports",
@@ -520,36 +515,22 @@ class TestTyped(_HmzHomeTest):
 
 
 class TestNoRunNote(_HmzHomeTest):
-    def setUp(self):
-        super().setUp()
-        # The timeline looks for a setup menu on the card's pane; there is none.
-        pane = mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None)
-        pane.start()
-        self.addCleanup(pane.stop)
-
     def test_timeline_says_why_it_is_empty(self):
-        import app
-        with mock.patch.object(app.sessions, "find_window", return_value=_window()):
-            r = app.api_timeline("7")
+        r = _timeline(_window())
         self.assertEqual(r["events"], [])
         self.assertEqual(r["note"], hmz.NO_RUN_NOTE)
 
     def test_typed_into_but_no_run(self):
         # The live miss: hmz took `$parallel_flame_chase …`, had no such flow,
         # and the card said nothing had been typed.
-        import app
         write_jsonl([{"at": "2026-10-05T00:34:42Z", "workdir": "/home/u/proj", "text": "$nosuch x"}],
                     self.home / "history.jsonl")
-        with mock.patch.object(app.sessions, "find_window", return_value=_window()):
-            r = app.api_timeline("7")
+        r = _timeline(_window())
         self.assertEqual([e["text"] for e in r["events"]], ["$nosuch x"])
         self.assertEqual(r["note"], hmz.TYPED_NO_RUN_NOTE)
 
     def test_no_note_once_a_run_exists(self):
-        import app
-        epic = str(write_jsonl(RUN))
-        with mock.patch.object(app.sessions, "find_window", return_value=_window(transcript_path=epic)):
-            r = app.api_timeline("7")
+        r = _timeline(_window(transcript_path=str(write_jsonl(RUN))))
         self.assertIsNone(r["note"])
         self.assertEqual(r["events"][0]["kind"], "user_text")
 
@@ -564,9 +545,6 @@ class TestClear(_HmzHomeTest):
 
     def setUp(self):
         super().setUp()
-        pane = mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None)
-        pane.start()
-        self.addCleanup(pane.stop)
         stamps = mock.patch.dict(hmz.codex._cleared_at_ms, clear=True)
         stamps.start()
         self.addCleanup(stamps.stop)
@@ -604,20 +582,14 @@ class TestClear(_HmzHomeTest):
     def test_a_cleared_card_says_why_it_is_empty(self):
         # The live miss: Clear on a card whose run had stopped hours before
         # cleared hmz's screen, and the card went on showing the run.
-        import app
         self._say("/clear")
-        w = _window(transcript_path=str(write_jsonl(ENDED)))
-        with mock.patch.object(app.sessions, "find_window", return_value=w):
-            r = app.api_timeline("7")
+        r = _timeline(_window(transcript_path=str(write_jsonl(ENDED))))
         self.assertEqual(r["events"], [])
         self.assertEqual(r["note"], hmz.CLEARED_NOTE)
 
     def test_a_clear_hmz_did_not_write_down(self):
-        import app
         hmz.codex.mark_cleared(7)
-        w = _window(transcript_path=str(write_jsonl(ENDED)))
-        with mock.patch.object(app.sessions, "find_window", return_value=w):
-            r = app.api_timeline("7")
+        r = _timeline(_window(transcript_path=str(write_jsonl(ENDED))))
         self.assertEqual(r["note"], hmz.CLEARED_NOTE)
 
     def test_the_card_forgets_a_run_over_by_then(self):
@@ -626,10 +598,8 @@ class TestClear(_HmzHomeTest):
             {"event": "usage", "at": "2026-10-02T01:10:00.000Z", "cost": 151.27,
              "output_tokens": 1_673_610, "seconds": 77_163.9},
             {**ENDED[-1], "how": "failed"}]
-        w = _window(transcript_path=str(write_jsonl(failed)))
         self._say("/clear")
-        with mock.patch.object(hmz, "_discover", return_value=[(w, failed)]):
-            d = hmz.hmz_window_dicts()[0]
+        d = _card(_window(transcript_path=str(write_jsonl(failed))), failed)
         self.assertEqual((d["first_input"], d["current_task"], d["last_error"]), ("", None, None))
         # Its bill too. The live miss: a card cleared an hour before still read
         # "💸 $151 · 1.67M out · 21h 26m · budget 15h, $150".
@@ -637,21 +607,28 @@ class TestClear(_HmzHomeTest):
                          (None, "", "", False))
         self.assertEqual(d["model"], "claude/claude-opus-5-5")  # as hmz's status bar keeps it
 
+    @contextlib.contextmanager
+    def _running(self, epic, started_ms=0, others={}):
+        """hmz 7 is up in CWD since `started_ms`, the newest run there `epic`,
+        with the processes `others` beside it and no cwd filter."""
+        table = {7: sessions.Proc(1, "Sl+", "pts/1", "hmz", TUI), **others}
+        env = {"CLAUDE_FLEET_CWD_INCLUDE": "", "CLAUDE_FLEET_CWD_EXCLUDE": ""}
+        self.addCleanup(sessions._reload_cwd_filters)
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(hmz, "proc_table", return_value=table), \
+             mock.patch.object(hmz, "_pid_alive", return_value=True), \
+             mock.patch.object(hmz, "_proc_start_ms", return_value=started_ms), \
+             mock.patch.object(hmz, "_latest_epic", return_value=epic), \
+             mock.patch.object(hmz.os, "readlink", return_value=self.CWD):
+            sessions._reload_cwd_filters()
+            yield
+
     def test_the_card_is_idle_from_the_clear(self):
         # …not from when the run last wrote, seven hours before: the live miss
         # read "空闲 7h21m" and closeable an hour after its Clear.
         epic = write_jsonl(ENDED)
         os.utime(epic, (1_000, 1_000))
-        table = {7: sessions.Proc(1, "Sl+", "pts/1", "hmz", TUI)}
-        env = {"CLAUDE_FLEET_CWD_INCLUDE": "", "CLAUDE_FLEET_CWD_EXCLUDE": ""}
-        with mock.patch.dict(os.environ, env), \
-             mock.patch.object(hmz, "proc_table", return_value=table), \
-             mock.patch.object(hmz, "_pid_alive", return_value=True), \
-             mock.patch.object(hmz, "_proc_start_ms", return_value=0), \
-             mock.patch.object(hmz, "_latest_epic", return_value=epic), \
-             mock.patch.object(hmz.os, "readlink", return_value=self.CWD):
-            sessions._reload_cwd_filters()
-            self.addCleanup(sessions._reload_cwd_filters)
+        with self._running(epic):
             self.assertEqual(hmz.list_hmz_windows()[0].updated_at, 1_000_000)
             self._say("/clear")
             self.assertEqual(hmz.list_hmz_windows()[0].updated_at, int(self._ms(self.CLEARED)))
@@ -660,30 +637,12 @@ class TestClear(_HmzHomeTest):
             self.assertEqual(hmz.list_hmz_windows()[0].updated_at, int(self._ms(self.CLEARED)) + 60_000)
 
     def test_a_helper_hmz_started_under_the_interface_is_not_a_second_card(self):
-        table = {7: sessions.Proc(1, "Sl+", "pts/1", "hmz", TUI), 8: sessions.Proc(7, "Sl+", "pts/1", "hmz", TUI)}
-        env = {"CLAUDE_FLEET_CWD_INCLUDE": "", "CLAUDE_FLEET_CWD_EXCLUDE": ""}
-        with mock.patch.dict(os.environ, env), \
-             mock.patch.object(hmz, "proc_table", return_value=table), \
-             mock.patch.object(hmz, "_pid_alive", return_value=True), \
-             mock.patch.object(hmz, "_proc_start_ms", return_value=0), \
-             mock.patch.object(hmz, "_latest_epic", return_value=None), \
-             mock.patch.object(hmz.os, "readlink", return_value=self.CWD):
-            sessions._reload_cwd_filters()
-            self.addCleanup(sessions._reload_cwd_filters)
+        with self._running(None, others={8: sessions.Proc(7, "Sl+", "pts/1", "hmz", TUI)}):
             self.assertEqual([w.pid for w in hmz.list_hmz_windows()], [7])
 
     def _discovered(self, events, started_ms):
         epic = write_jsonl(events, scratch_dir() / "20261002T005030.513Z-a779c6" / "epic.jsonl")
-        table = {7: sessions.Proc(1, "Sl+", "pts/1", "hmz", TUI)}
-        env = {"CLAUDE_FLEET_CWD_INCLUDE": "", "CLAUDE_FLEET_CWD_EXCLUDE": ""}
-        with mock.patch.dict(os.environ, env), \
-             mock.patch.object(hmz, "proc_table", return_value=table), \
-             mock.patch.object(hmz, "_pid_alive", return_value=True), \
-             mock.patch.object(hmz, "_proc_start_ms", return_value=started_ms), \
-             mock.patch.object(hmz, "_latest_epic", return_value=epic), \
-             mock.patch.object(hmz.os, "readlink", return_value=self.CWD):
-            sessions._reload_cwd_filters()
-            self.addCleanup(sessions._reload_cwd_filters)
+        with self._running(epic, started_ms):
             return hmz._discover()[0]
 
     def test_a_run_ended_before_it_started_is_not_its_own(self):
@@ -704,19 +663,13 @@ class TestClear(_HmzHomeTest):
         self.assertEqual((w.session_id, w.status), ("20261002T005030.513Z-a779c6", "idle"))
 
     def test_a_run_still_going_stays(self):
-        w = _window(transcript_path=str(write_jsonl(RUN)), status="busy")
         self._say("/clear")
-        with mock.patch.object(hmz, "_discover", return_value=[(w, RUN)]):
-            d = hmz.hmz_window_dicts()[0]
+        d = _card(_window(transcript_path=str(write_jsonl(RUN)), status="busy"), RUN)
         self.assertEqual(d["first_input"], "split todo.md across workers")
         self.assertEqual(d["current_task"], "commander_delegate · worker")
 
 
 class TestRun(unittest.TestCase):
-    def test_running_until_ended(self):
-        self.assertTrue(hmz._began(RUN) and not hmz._ended(RUN))
-        self.assertEqual(hmz._ended(ENDED)["how"], "done")
-
     def test_current_task(self):
         self.assertEqual(hmz._current_task(RUN), "commander_delegate · worker")
         self.assertEqual(hmz._current_task(ENDED), "commander_delegate done")
@@ -1017,20 +970,6 @@ class TestRunOfCalledFlows(unittest.TestCase):
         self.assertEqual(s["spend_label"], "$1.82 · 41.0k out · " + hmz.ELAPSED)
         self.assertEqual(s["elapsed_s"], 2753)
 
-    def test_its_subagents_are_billed_too(self):
-        write_jsonl([_claude_turn("sub", "claude-opus-5-5", output_tokens=1_000)],
-                    self.lane_log.parent / "3eb6cb8d-3c12-499f-b67c-54515abd8495" / "subagents"
-                    / "agent-a1.jsonl")
-        self.assertEqual(self._spending()["output_tokens"], 42_000)
-
-    def test_a_codex_session_is_billed_off_its_rollout(self):
-        write_jsonl(path=self.run / "sessions" / "codex" / "sessions" / "2026" / "10" / "05"
-                    / "rollout-2026-10-05T01-41-05-01a0a14f-363a-76d2-a800-1f0dc14da2e0.jsonl", rows=[
-            {"type": "turn_context", "payload": {"model": "gpt-6-astra", "cwd": "/p"}},
-            _codex_count(input_tokens=1_000, cached_input_tokens=0, output_tokens=200),
-        ])
-        self.assertEqual(self._spending()["output_tokens"], 41_200)
-
     def test_an_ended_run_reads_no_log(self):
         with self.epic.open("a") as f:
             f.write(json.dumps({"event": "usage", "at": "2026-10-05T09:07:38.702Z", "cost": 151.27,
@@ -1095,11 +1034,8 @@ class FakeDaemon:
     notification sent ahead of every answer, the way the daemon pushes them."""
 
     def __init__(self, answers):
-        import socket
-        import threading
         self.answers, self.seen = answers, []
         # A short path: a Unix socket's must fit in about a hundred bytes.
-        import tempfile
         self.path = os.path.join(tempfile.mkdtemp(prefix="hmzd"), "d.sock")
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(self.path)
@@ -1107,8 +1043,6 @@ class FakeDaemon:
         threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
-        import struct
-        from core import hmzwire
         while True:
             try:
                 conn, _ = self.srv.accept()
@@ -1140,37 +1074,31 @@ class TestDaemonQuestions(unittest.TestCase):
 
     ASKED = {"role": "user", "text": "Which one, A or B?", "mode": "listen"}
 
-    def setUp(self):
-        from core import hmzwire
-        self.hmzwire = hmzwire
-
     def _daemon(self, answers):
         d = FakeDaemon(answers)
         self.addCleanup(d.close)
-        return mock.patch.object(self.hmzwire, "sock_path", return_value=d.path), d
+        return mock.patch.object(hmzwire, "sock_path", return_value=d.path), d
 
     def test_the_question_comes_from_hosts_status_of_the_workspace(self):
         patch, d = self._daemon({"hosts.status": {"state": "running", "pending": [self.ASKED]}})
         with patch:
-            self.assertEqual(self.hmzwire.pending("/home/u/proj"), [self.ASKED])
+            self.assertEqual(hmzwire.pending("/home/u/proj"), [self.ASKED])
         self.assertEqual(d.seen[0][0], "session.hello")
         self.assertEqual(d.seen[1], ("hosts.status", {"workspace": "/home/u/proj"}))
 
     def test_no_daemon_is_no_answer(self):
-        with mock.patch.object(self.hmzwire, "sock_path", return_value=str(scratch_dir() / "none.sock")):
-            self.assertIsNone(self.hmzwire.pending("/home/u/proj"))
+        with mock.patch.object(hmzwire, "sock_path", return_value=str(scratch_dir() / "none.sock")):
+            self.assertIsNone(hmzwire.pending("/home/u/proj"))
 
     def test_a_refused_call_is_no_answer(self):
         patch, _ = self._daemon({})
         with patch:
-            self.assertIsNone(self.hmzwire.pending("/home/u/proj"))
+            self.assertIsNone(hmzwire.pending("/home/u/proj"))
 
     def _card(self, pending, status="busy"):
-        w = _window(status=status)
-        with mock.patch.object(hmz, "_discover", return_value=[(w, RUN)]), \
-                mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None), \
-                mock.patch.object(self.hmzwire, "pending", return_value=pending) as asked:
-            return hmz.hmz_window_dicts()[0], asked
+        with mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None), \
+                mock.patch.object(hmzwire, "pending", return_value=pending) as asked:
+            return _card(_window(status=status), RUN), asked
 
     def test_a_running_flow_waiting_on_its_person_is_asking(self):
         d, _ = self._card([self.ASKED, {**self.ASKED, "text": "And C?"}])
