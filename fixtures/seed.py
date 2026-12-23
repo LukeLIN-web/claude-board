@@ -133,8 +133,7 @@ MEMORIES = {
 
 # Live sessions (main() gives each an alive PID, which is what makes it a card).
 LIVE_SESSIONS = [
-    dict(key="build-auth-api", name="build-auth-api", status="busy", waiting=None, idle=40,
-         first="Add a JWT auth middleware to the /v1 API",
+    dict(key="build-auth-api", name="build-auth-api", status="busy", idle=40,
          events=[
              user_text("Add a JWT auth middleware to the /v1 API", 600),
              asst([t_text("I'll scaffold the middleware and wire it into the router."),
@@ -146,7 +145,6 @@ LIVE_SESSIONS = [
          ]),
     dict(key="fix-flaky-tests", name="fix-flaky-tests", status="waiting",
          waiting="Bash(npm test) needs approval", idle=20,
-         first="The checkout e2e test is flaky, can you stabilize it",
          events=[
              user_text("The checkout e2e test is flaky, can you stabilize it", 300),
              asst([t_text("Let me reproduce it first."),
@@ -155,8 +153,7 @@ LIVE_SESSIONS = [
              asst([t_text("I'll run it 20x to measure the flake rate."),
                    bash("npm test -- checkout.e2e --runs 20", "t2", "stress the flaky test")], 25, "tool_use"),
          ]),
-    dict(key="refactor-payments", name="refactor-payments", status="idle", waiting=None, idle=12 * MIN,
-         first="Refactor the payments module to use the new ledger client",
+    dict(key="refactor-payments", name="refactor-payments", status="idle", idle=12 * MIN,
          events=[
              user_text("Refactor the payments module to use the new ledger client", 40 * MIN),
              asst([t_text("Reading the existing payments code and the ledger conventions."),
@@ -166,8 +163,7 @@ LIVE_SESSIONS = [
                    t_tool("Edit", {"file_path": f"{DEMO_CWD_ROOT}/src/payments/charge.ts",
                                    "old_string": "oldClient", "new_string": "ledgerClient"}, "t2")], 13 * MIN, "tool_use"),
          ]),
-    dict(key="write-api-docs", name="write-api-docs", status="idle", waiting=None, idle=22 * MIN,
-         first="Document the new auth endpoints in the API reference",
+    dict(key="write-api-docs", name="write-api-docs", status="idle", idle=22 * MIN,
          events=[
              user_text("Document the new auth endpoints in the API reference", 60 * MIN),
              asst([t_text("Drafting docs from the route definitions."),
@@ -176,8 +172,7 @@ LIVE_SESSIONS = [
              tool_result("t1", "drafted", 54 * MIN),
              asst([t_text("Done — added /v1/auth/login and /v1/auth/refresh to docs/api.md with examples.")], 22 * MIN, "end_turn"),
          ]),
-    dict(key="migrate-postgres", name="migrate-postgres-15", status="idle", waiting=None, idle=2 * HOUR + 10 * MIN,
-         first="Migrate the staging database to Postgres 15",
+    dict(key="migrate-postgres", name="migrate-postgres-15", status="idle", idle=2 * HOUR + 10 * MIN,
          events=[
              user_text("Migrate the staging database to Postgres 15", 5 * HOUR),
              asst([t_text("Planning the migration."),
@@ -189,8 +184,7 @@ LIVE_SESSIONS = [
              tool_result("t3", "migration applied to staging", 3.9 * HOUR),
              asst([t_text("Migration complete; staging is on PG15 and smoke tests pass.")], 2 * HOUR + 10 * MIN, "end_turn"),
          ]),
-    dict(key="optimize-images", name="optimize-image-pipeline", status="idle", waiting=None, idle=2 * MIN,
-         first="Speed up the thumbnail generation pipeline",
+    dict(key="optimize-images", name="optimize-image-pipeline", status="idle", idle=2 * MIN,
          events=[
              user_text("Speed up the thumbnail generation pipeline", 30 * MIN),
              asst([t_text("Profiling the current pipeline in the background while I read the code."),
@@ -205,30 +199,30 @@ LIVE_SESSIONS = [
 
 # History-only sessions (no live PID needed — they populate the History list).
 HISTORY_ONLY = [
-    ("add-rate-limiting", "Add rate limiting to the public API", 6 * HOUR, [
+    ("add-rate-limiting", [
         user_text("Add rate limiting to the public API", 6 * HOUR),
         asst([t_text("Added a token-bucket limiter middleware."),
               skill_call("api-scaffold", "mw=ratelimit", "t1")], 6 * HOUR - 200, "end_turn"),
     ]),
-    ("upgrade-deps", "Upgrade dependencies and fix breaking changes", 26 * HOUR, [
+    ("upgrade-deps", [
         user_text("Upgrade dependencies and fix breaking changes", 26 * HOUR),
         asst([t_text("Bumped 14 packages, fixed the Fastify v5 route changes."),
               skill_call("lint-fixer", "", "t1"),
               bash("npm run lint -- --fix", "t2", "autofix lint")], 26 * HOUR - 300, "end_turn"),
     ]),
-    ("fix-webhook-retries", "Webhooks aren't retrying on 5xx", 50 * HOUR, [
+    ("fix-webhook-retries", [
         user_text("Webhooks aren't retrying on 5xx from the receiver", 50 * HOUR),
         asst([t_text("Found the bug: the retry guard checked == 500 instead of >= 500."),
               mem_read("ci-pipeline", "t1")], 50 * HOUR - 250, "end_turn"),
     ]),
-    ("cut-release-2-4", "Cut the 2.4 release", 72 * HOUR, [
+    ("cut-release-2-4", [
         user_text("Cut the 2.4 release", 72 * HOUR),
         asst([t_text("Drafted the changelog and tagged v2.4.0."),
               skill_call("changelog-gen", "", "t1"),
               skill_call("deploy-helper", "env=staging", "t2"),
               mem_read("release-process", "t3")], 72 * HOUR - 400, "end_turn"),
     ]),
-    ("add-search-endpoint", "Add a full-text search endpoint", 96 * HOUR, [
+    ("add-search-endpoint", [
         user_text("Add a full-text search endpoint over orders", 96 * HOUR),
         asst([t_text("Implemented /v1/orders/search backed by Postgres tsvector."),
               skill_call("api-scaffold", "route=search", "t1"),
@@ -244,12 +238,18 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
 
 
+def history_row(sid: str, rows: list[dict], ts: str) -> dict:
+    """The history.jsonl line of a session: its first prompt."""
+    return {"sessionId": sid, "display": rows[0]["message"]["content"][0]["text"],
+            "timestamp": ts, "project": DEMO_CWD_ROOT}
+
+
 def stop_demo() -> None:
     if PIDFILE.exists():
         for line in PIDFILE.read_text().split():
             try:
                 os.kill(int(line), 15)
-            except (ProcessLookupError, ValueError, OSError):
+            except OSError:
                 pass
         PIDFILE.unlink()
         print("· stopped demo sleep processes")
@@ -299,22 +299,20 @@ def main() -> int:
         sess = {
             "pid": proc.pid, "sessionId": sid, "cwd": DEMO_CWD_ROOT,
             "name": spec["name"], "status": spec["status"],
-            "waitingFor": spec["waiting"],
+            "waitingFor": spec.get("waiting"),
             "startedAt": int((NOW - 6 * HOUR) * 1000),
             "updatedAt": int((NOW - spec["idle"]) * 1000),
             "version": "1.0.0",
         }
         (CLAUDE / "sessions" / f"{sid}.json").write_text(json.dumps(sess))
-        history_rows.append({"sessionId": sid, "display": spec["first"],
-                             "timestamp": _ts(spec["idle"]), "project": DEMO_CWD_ROOT})
+        history_rows.append(history_row(sid, spec["events"], _ts(spec["idle"])))
 
     # history-only sessions
-    for key, first, idle, rows in HISTORY_ONLY:
+    for key, rows in HISTORY_ONLY:
         sid_n += 1
         sid = f"demo-{sid_n:04d}-{key}"
         write_jsonl(proj / f"{sid}.jsonl", rows)
-        history_rows.append({"sessionId": sid, "display": first,
-                             "timestamp": _ts(idle), "project": DEMO_CWD_ROOT})
+        history_rows.append(history_row(sid, rows, rows[0]["timestamp"]))
 
     write_jsonl(CLAUDE / "history.jsonl", history_rows)
     PIDFILE.write_text(" ".join(str(p) for p in pids))
