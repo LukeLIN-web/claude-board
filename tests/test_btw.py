@@ -589,32 +589,24 @@ class OneAsidePerRunTests(_ArchiveTest):
 
 
 class TimelineMergeTests(unittest.TestCase):
-    def _patches(self, timeline_ret, btw_ret):
+    def _timeline(self, real, btw):
         w = types.SimpleNamespace(transcript_path="/x.jsonl", platform="claude",
                                   session_id="sess1", project_name="proj")
-        return [
-            mock.patch.object(appmod.sessions, "find_window", return_value=w),
-            mock.patch.object(appmod.transcripts, "timeline", return_value=timeline_ret),
-            mock.patch.object(appmod.btwlog, "timeline_events", return_value=btw_ret),
-            mock.patch.object(appmod.transcripts, "session_activity",
-                              return_value={"skills_used": [], "skill_contents": {}, "memory_ops": []}),
-            mock.patch.object(appmod.transcripts, "extract_plan_history", return_value=[]),
-            mock.patch.object(appmod.actions, "get_pane_menu", return_value=None),
-        ]
+        with mock.patch.object(appmod.sessions, "find_window", return_value=w), \
+             mock.patch.object(appmod.transcripts, "timeline", return_value=real), \
+             mock.patch.object(appmod.btwlog, "timeline_events", return_value=btw), \
+             mock.patch.object(appmod.transcripts, "session_activity",
+                               return_value={"skills_used": [], "skill_contents": {}, "memory_ops": []}), \
+             mock.patch.object(appmod.transcripts, "extract_plan_history", return_value=[]), \
+             mock.patch.object(appmod.actions, "get_pane_menu", return_value=None):
+            return appmod.api_timeline(123)
 
     def test_merges_btw_events_sorted_by_ts(self):
         real = [{"ts": "2026-07-01T21:20:00.000Z", "kind": "assistant_text",
                  "text": "later real turn", "tool": None, "role": "assistant", "extra": {}}]
         btw = [{"ts": "2026-07-01T21:10:00.000Z", "kind": "user_text",
                 "text": "/btw q", "tool": None, "role": "user", "extra": {"source": "btw"}}]
-        patches = self._patches(list(real), list(btw))
-        for p in patches:
-            p.start()
-        try:
-            out = appmod.api_timeline(123)
-        finally:
-            for p in patches:
-                p.stop()
+        out = self._timeline(real, btw)
         # earlier /btw event sorts before the later real turn
         self.assertEqual(out["events"][0]["extra"].get("source"), "btw")
         self.assertEqual(out["events"][-1]["text"], "later real turn")
@@ -622,14 +614,7 @@ class TimelineMergeTests(unittest.TestCase):
     def test_no_merge_when_no_asides(self):
         real = [{"ts": "2026-07-01T21:20:00.000Z", "kind": "assistant_text",
                  "text": "only turn", "tool": None, "role": "assistant", "extra": {}}]
-        patches = self._patches(list(real), [])
-        for p in patches:
-            p.start()
-        try:
-            out = appmod.api_timeline(123)
-        finally:
-            for p in patches:
-                p.stop()
+        out = self._timeline(real, [])
         self.assertEqual(len(out["events"]), 1)
 
 
