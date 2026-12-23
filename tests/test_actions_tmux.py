@@ -147,13 +147,13 @@ class CreateSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(actions.tmux, "new_window", return_value={"ok": True, "pane_id": "%1"}) as m:
                 r = actions.create_session(d)
-            m.assert_called_once_with(d)
+            m.assert_called_once_with(d, ["claude", "--dangerously-skip-permissions"])
             self.assertTrue(r["ok"])
 
     def test_tilde_is_expanded_before_validation(self):
         captured = {}
 
-        def fake_new_window(cwd):
+        def fake_new_window(cwd, cmd):
             captured["cwd"] = cwd
             return {"ok": True, "pane_id": "%2"}
 
@@ -1138,7 +1138,8 @@ class PaneMenuActiveTests(unittest.TestCase):
                   "────────────────\n" + self.PERMISSION)
         self.assertIs(self._run(screen), True)
         self.assertEqual(actions.parse_pane_menu(screen)["kind"], "permission")
-        self.assertEqual(actions._diagnose_blocker(screen)["kind"], "menu")
+        self.assertEqual(actions._diagnose_blocker(screen)["label"],
+                         "a permission/choice menu")
 
     def test_no_tty_is_unknown(self):
         self.assertIsNone(actions.pane_dialog(None))
