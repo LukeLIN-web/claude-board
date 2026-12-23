@@ -80,14 +80,14 @@ def test_codex_card_and_timeline_agree_and_clear_retires_reply(by, unread, tmp_p
     path = write_jsonl(raw)
     w = make_window(platform="codex", session_id="codex-sid", transcript_path=str(path))
     sentlog.record(w.session_id, "Do this", by, ts=transcripts._parse_ts(raw[0]["timestamp"]))
-    with mock.patch.object(codex, "_discover", return_value=[(w, raw)]), \
+    with mock.patch.object(codex, "list_codex_windows", return_value=[w]), \
          mock.patch.object(codex, "cleared_at_ms", return_value=0), \
          mock.patch.object(codex, "session_goal", return_value=None):
         card = codex.codex_window_dicts()[0]
         timeline = app._timeline(w, w.pid, 2000)
         assert card["reply_cursor"] == timeline["reply_cursor"]
         assert bool(card["reply_cursor"]) is unread
-    with mock.patch.object(codex, "_discover", return_value=[(w, raw)]), \
+    with mock.patch.object(codex, "list_codex_windows", return_value=[w]), \
          mock.patch.object(codex, "cleared_at_ms", return_value=2_000_000_000_000):
         assert codex.codex_window_dicts()[0]["reply_cursor"] == ""
 

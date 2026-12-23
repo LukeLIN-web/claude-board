@@ -63,9 +63,10 @@ class TestModelCatalog(unittest.TestCase):
         self.assertEqual(codex.model_options(path), [])
 
 
-def _card_tail(path):
-    """What a live card reads of the rollout at `path` each tick."""
-    return list(codex._records(path, codex._CARD_TAIL))
+def _card_tail(path, since_ms=0):
+    """What a live card cleared at `since_ms` reads of the rollout at `path`
+    each tick."""
+    return list(codex._records(path, codex._CARD_TAIL, since_ms))
 
 
 def _write_rollout(lines):
@@ -239,8 +240,7 @@ class TestClearHidesPreClearEvents(unittest.TestCase):
 
     def test_last_assistant_text_skips_pre_clear(self):
         self.assertEqual(
-            codex._last_assistant_text(_card_tail(self.path),
-                                       since_ms=CLEAR_CUTOFF_MS),
+            codex._last_assistant_text(_card_tail(self.path, CLEAR_CUTOFF_MS)),
             "NEW assistant reply")
 
     def test_unparseable_timestamp_is_not_hidden(self):
@@ -264,7 +264,7 @@ class TestClearHidesPreClearEvents(unittest.TestCase):
         expected = [{"name": "notes", "operation": "read"}]
 
         def check_live(skills, memories):
-            with mock.patch.object(codex, "_discover", return_value=[(w, [])]), \
+            with mock.patch.object(codex, "list_codex_windows", return_value=[w]), \
                  mock.patch.object(codex, "session_goal", return_value=None):
                 card = codex.codex_window_dicts()[0]
                 timeline = codex.live_timeline(w, 2000)
@@ -296,7 +296,36 @@ class TestClearHidesPreClearEvents(unittest.TestCase):
         check_live([], [])
 
 
-class TestRolloutFdSelection(unittest.TestCase):
+class FdTableCase(unittest.TestCase):
+    """A Codex home, and the open files of a process running in it."""
+
+    def setUp(self):
+        self.home = scratch_dir()
+        self.root = self.home / "sessions"
+        self.root.mkdir()
+        self.fds = self.home / "fd"
+        self.fds.mkdir()
+        patch = mock.patch.object(codex, "CODEX_SESSIONS_DIR", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def open(self, path, fd, mtime=None):
+        (self.fds / fd).symlink_to(path)
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        return str(path)
+
+    def lock(self, sid, fd="62"):
+        path = self.home / "thread-writer-locks" / f"{sid}.lock"
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        self.open(path, fd)
+
+    def discover(self):
+        return codex._rollout_fd(str(self.fds))
+
+
+class TestRolloutFdSelection(FdTableCase):
     """A codex TUI that holds several rollout fds must resolve to the live one.
 
     Repro: a turn ran to completion (frozen rollout) and the session continued
@@ -304,86 +333,37 @@ class TestRolloutFdSelection(unittest.TestCase):
     card onto a dead transcript so it never updates.
     """
 
-    def _fake_fd_dir(self, marker: str, *, frozen_newer: bool):
-        tmp = scratch_dir()
-        sessions = tmp / marker.lstrip("/")
-        sessions.mkdir(parents=True)
-        frozen = sessions / "rollout-2026-06-14T16-48-38-019ec889.jsonl"
-        live = sessions / "rollout-2026-06-14T17-13-32-019ec8a0.jsonl"
-        frozen.write_text("{}\n")
-        live.write_text("{}\n")
-        # Live rollout is the more recently written one (unless we invert it to
-        # prove selection is by mtime, not by name/listdir order).
-        os.utime(frozen, (2000, 2000) if frozen_newer else (1000, 1000))
-        os.utime(live, (1000, 1000) if frozen_newer else (2000, 2000))
-        fd_dir = tmp / "fd"
-        fd_dir.mkdir()
-        # listdir order is arbitrary on /proc; name the symlinks so the frozen
-        # one sorts first, the exact case that used to win.
-        os.symlink(frozen, fd_dir / "50")
-        os.symlink(live, fd_dir / "53")
-        return str(fd_dir), str(frozen), str(live), str(sessions)
-
-    def test_picks_newest_rollout_when_multiple_fds_open(self):
-        fd_dir, frozen, live, marker = self._fake_fd_dir("codex-sessions", frozen_newer=False)
-        self.assertEqual(codex._newest_rollout_in_fd_dir(fd_dir, marker), live)
-
-    def test_selection_is_by_mtime_not_listdir_order(self):
-        # Invert mtimes: the lexically-first fd is now the newest → must win.
-        fd_dir, frozen, live, marker = self._fake_fd_dir("codex-sessions", frozen_newer=True)
-        self.assertEqual(codex._newest_rollout_in_fd_dir(fd_dir, marker), frozen)
+    def test_picks_the_newest_by_mtime_not_by_name_or_fd(self):
+        first = write_jsonl([{}], self.root / "rollout-2026-06-14T16-58-53-019ec895.jsonl")
+        second = write_jsonl([{}], self.root / "rollout-2026-06-14T17-13-32-019ec8a0.jsonl")
+        self.open(first, "50", mtime=1000)
+        self.open(second, "53", mtime=2000)
+        self.assertEqual(self.discover(), str(second))
+        os.utime(first, (3000, 3000))
+        self.assertEqual(self.discover(), str(first))
 
     def test_no_rollout_fds_returns_none(self):
-        tmp = scratch_dir()
-        fd_dir = tmp / "fd"
-        fd_dir.mkdir()
-        other = tmp / "some.log"
+        other = self.home / "some.log"
         other.write_text("x")
-        os.symlink(other, fd_dir / "3")
-        self.assertIsNone(codex._newest_rollout_in_fd_dir(str(fd_dir), "codex-sessions"))
+        self.open(other, "3")
+        self.assertIsNone(self.discover())
 
     def test_missing_fd_dir_returns_none(self):
-        self.assertIsNone(codex._newest_rollout_in_fd_dir("/proc/0/fd", "codex-sessions"))
+        self.assertIsNone(codex._rollout_fd("/proc/0/fd"))
 
 
-class TestUnwrittenThread(unittest.TestCase):
+class TestWriterLockDiscovery(FdTableCase):
+    """Idle Codex can close its JSONL while retaining the thread writer lock."""
+
     def test_a_thread_before_its_first_turn_is_named_by_its_lock(self):
         # Codex takes a thread's writer lock when it starts the thread and writes
         # the rollout only with the first turn. The first prompt is sent in
         # between; the session it is filed under (sentlog) must be the rollout's.
-        home = scratch_dir()
-        fds, locks = home / "fd", home / "thread-writer-locks"
-        fds.mkdir()
-        locks.mkdir()
-        unwritten = lambda: codex._unwritten_thread(str(fds), str(home / "sessions"))
-        self.assertEqual(unwritten(), "")
-        for fd, sid in (("62", "01a27c58-22ce-71a1-820e-dce0b9fb567d"),
-                        ("63", "01a27c59-dec9-72b2-a169-e04482be6a46")):
-            (locks / f"{sid}.lock").touch()
-            (fds / fd).symlink_to(locks / f"{sid}.lock")
-        self.assertEqual(unwritten(), "01a27c59-dec9-72b2-a169-e04482be6a46")
-
-
-class TestWriterLockDiscovery(unittest.TestCase):
-    """Idle Codex can close its JSONL while retaining the thread writer lock."""
-
-    def setUp(self):
-        self.home = scratch_dir()
-        self.root = self.home / "sessions"
-        self.fds = self.home / "fd"
-        self.fds.mkdir()
-        patch = mock.patch.object(codex, "CODEX_SESSIONS_DIR", self.root)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def lock(self, sid, fd="62"):
-        path = self.home / "thread-writer-locks" / f"{sid}.lock"
-        path.parent.mkdir(exist_ok=True)
-        path.touch()
-        (self.fds / fd).symlink_to(path)
-
-    def discover(self):
-        return codex._newest_rollout_in_fd_dir(str(self.fds), str(self.root))
+        self.assertEqual(codex._unwritten_thread(str(self.fds)), "")
+        self.lock("01a27c58-22ce-71a1-820e-dce0b9fb567d", fd="62")
+        self.lock("01a27c59-dec9-72b2-a169-e04482be6a46", fd="63")
+        self.assertEqual(codex._unwritten_thread(str(self.fds)),
+                         "01a27c59-dec9-72b2-a169-e04482be6a46")
 
     def test_closed_rollout_is_found_by_the_open_lock_only(self):
         own = codex_rollout(self.root, "own-thread", "/tmp/proj", ROLLOUT_LINES[2:])
@@ -403,13 +383,12 @@ class TestWriterLockDiscovery(unittest.TestCase):
         own = codex_rollout(self.root, "new-thread", "/tmp/proj")
         self.assertEqual(self.discover(), str(own))
 
-
     def test_parent_lock_outranks_an_open_subagent_rollout(self):
         own = codex_rollout(self.root, "parent", "/tmp/proj")
         child = write_jsonl([{"type": "session_meta", "payload": {
             "id": "child", "parent_thread_id": "parent"}}], self.root / "rollout-child.jsonl")
         os.utime(child, (2_000_000_000, 2_000_000_000))
-        (self.fds / "53").symlink_to(child)
+        self.open(child, "53")
         self.lock("parent")
         self.assertEqual(self.discover(), str(own))
 
@@ -439,7 +418,7 @@ class TestLastTurnError(unittest.TestCase):
     latest turn outcome; a later successful turn clears it."""
 
     def _err_of(self, lines, since_ms=0):
-        return codex._last_turn_error(_card_tail(_write_rollout(lines)), since_ms)
+        return codex._last_turn_error(_card_tail(_write_rollout(lines), since_ms))
 
     def test_surfaces_latest_turn_error_message(self):
         out = self._err_of([_task_complete("2026-07-26T19:36:10Z", _MODEL_ERR)])
@@ -467,7 +446,7 @@ class TestLastTurnError(unittest.TestCase):
         self.assertEqual(out, "stream disconnected")
 
 
-class TestSubagentRolloutIsNotTheCard(unittest.TestCase):
+class TestSubagentRolloutIsNotTheCard(FdTableCase):
     """`spawn_agent` opens a child thread's rollout from the SAME process.
 
     Repro: while the subagent runs its rollout is the newest fd, so newest-by-
@@ -488,41 +467,32 @@ class TestSubagentRolloutIsNotTheCard(unittest.TestCase):
         return {"timestamp": "2026-07-31T18:10:18Z", "type": "session_meta",
                 "payload": payload}
 
-    def _fd_dir(self, *, subagent_newer=True, include_user=True):
-        tmp = scratch_dir()
-        sessions = tmp / "codex-sessions"
-        sessions.mkdir(parents=True)
-        user = sessions / "rollout-2026-07-30T20-56-35-019fb651.jsonl"
-        sub = sessions / "rollout-2026-07-31T11-30-40-019fb971.jsonl"
-        write_jsonl([self._meta("019fb651")], user)
-        write_jsonl([self._meta("019fb971", parent="019fb651")], sub)
-        os.utime(user, (1000, 1000) if subagent_newer else (2000, 2000))
-        os.utime(sub, (2000, 2000) if subagent_newer else (1000, 1000))
-        fd_dir = tmp / "fd"
-        fd_dir.mkdir()
-        if include_user:
-            os.symlink(user, fd_dir / "50")
-        os.symlink(sub, fd_dir / "53")
-        return str(fd_dir), str(user), str(sub), str(sessions)
+    def _rollouts(self):
+        user = write_jsonl([self._meta("019fb651")],
+                           self.root / "rollout-2026-07-30T20-56-35-019fb651.jsonl")
+        sub = write_jsonl([self._meta("019fb971", parent="019fb651")],
+                          self.root / "rollout-2026-07-31T11-30-40-019fb971.jsonl")
+        return user, sub
 
-    def test_user_thread_wins_while_subagent_is_the_newest_fd(self):
-        fd_dir, user, sub, marker = self._fd_dir(subagent_newer=True)
-        self.assertEqual(codex._newest_rollout_in_fd_dir(fd_dir, marker), user)
-
-    def test_user_thread_still_wins_when_it_is_also_newest(self):
-        fd_dir, user, sub, marker = self._fd_dir(subagent_newer=False)
-        self.assertEqual(codex._newest_rollout_in_fd_dir(fd_dir, marker), user)
+    def test_user_thread_wins_whichever_is_the_newest_fd(self):
+        user, sub = self._rollouts()
+        self.open(user, "50", mtime=1000)
+        self.open(sub, "53", mtime=2000)
+        self.assertEqual(self.discover(), str(user))
+        os.utime(user, (3000, 3000))
+        self.assertEqual(self.discover(), str(user))
 
     def test_subagent_only_process_still_resolves(self):
         # A standalone subagent process holds no user thread — better to card it
         # than to card nothing.
-        fd_dir, user, sub, marker = self._fd_dir(include_user=False)
-        self.assertEqual(codex._newest_rollout_in_fd_dir(fd_dir, marker), sub)
+        _, sub = self._rollouts()
+        self.open(sub, "53")
+        self.assertEqual(self.discover(), str(sub))
 
     def test_classifier(self):
-        _, user, sub, _ = self._fd_dir()
-        self.assertFalse(codex._is_subagent_rollout(user))
-        self.assertTrue(codex._is_subagent_rollout(sub))
+        user, sub = self._rollouts()
+        self.assertFalse(codex._is_subagent_rollout(str(user)))
+        self.assertTrue(codex._is_subagent_rollout(str(sub)))
 
     def test_unreadable_meta_is_treated_as_user_thread(self):
         p = scratch_dir() / "rollout-2026-07-31T00-00-00-deadbeef.jsonl"
@@ -532,17 +502,16 @@ class TestSubagentRolloutIsNotTheCard(unittest.TestCase):
 
 class TestRolloutsParsedOncePerChange(unittest.TestCase):
     """History lists every rollout every 30s; one that hasn't changed is not
-    read again, and one that has gone is forgotten."""
+    read again, and one that has gone is no longer listed."""
 
     def test_list_codex_sessions_reuses_unchanged_rollouts(self):
         root = scratch_dir()
-        self.addCleanup(codex._session_cache.clear)
         a, b = root / "rollout-a.jsonl", root / "rollout-b.jsonl"
         for f in (a, b):
             write_jsonl(ROLLOUT_LINES, f)
         with mock.patch.object(codex, "CODEX_SESSIONS_DIR", root), \
-                mock.patch.object(codex, "_scan_activity",
-                                  wraps=codex._scan_activity) as scan:
+                mock.patch.object(codex, "extract_codex_session_activity",
+                                  wraps=codex.extract_codex_session_activity) as scan:
             self.assertEqual(len(codex.list_codex_sessions()), 2)
             self.assertEqual(len(codex.list_codex_sessions()), 2)
             self.assertEqual(scan.call_count, 2)
@@ -552,7 +521,6 @@ class TestRolloutsParsedOncePerChange(unittest.TestCase):
             (s,) = codex.list_codex_sessions()
             self.assertEqual((s["transcript_path"], s["model"]), (str(a), "m"))
             self.assertEqual(scan.call_count, 3)
-        self.assertEqual(list(codex._session_cache), [a])
 
 
 def _exec(cmd):
@@ -583,7 +551,7 @@ class TestMemoryActivity(unittest.TestCase):
 
     def test_the_reverse_lookup_finds_the_session(self):
         from core import history
-        s = history.HistorySession(**codex._codex_session(self.path, self.path.stat()))
+        s = history.HistorySession(**codex._codex_session(self.path))
         with mock.patch.object(history, "index", return_value=[s]):
             got = history.sessions_touching("notes", "memory_breakdown", history.MEMORY_KINDS)
         self.assertEqual([(r["session_id"], r["reads"], r["writes"]) for r in got["sessions"]],
@@ -855,7 +823,7 @@ class TestTimerIsTheLoop(unittest.TestCase):
     def test_on_the_card_and_its_timeline(self):
         sentlog.record("t-1", "todo dispatch", "todo-wake", every=1800)
         w = make_window(platform="codex", session_id="t-1", status="busy")
-        with mock.patch.object(codex, "_discover", return_value=[(w, [])]), \
+        with mock.patch.object(codex, "list_codex_windows", return_value=[w]), \
              mock.patch.object(codex, "session_goal", return_value=None):
             card = codex.codex_window_dicts()[0]
             timeline = codex.live_timeline(w, 2000)

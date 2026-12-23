@@ -12,6 +12,7 @@ the identical prefix leading up to it.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from difflib import SequenceMatcher
 
 
@@ -75,7 +76,7 @@ def cap_text(text: str | None, limit: int) -> str:
     return text[:limit] + f"\n…（还有 {len(text) - limit} 字未显示）"
 
 
-def _shared_run(a: list, b: list) -> tuple[int, int]:
+def _shared_run(a: Sequence, b: Sequence) -> tuple[int, int]:
     """(leading, trailing) count of items `a` and `b` agree on, non-overlapping."""
     n = min(len(a), len(b))
     head = 0
@@ -94,7 +95,7 @@ def trim_shared(old: str, new: str) -> tuple[str, str]:
     (a little of it kept as context) leaves the word instead of a pair of
     near-identical lines the reader has to compare by eye.
     """
-    head, tail = _shared_run(list(old), list(new))
+    head, tail = _shared_run(old, new)
     drop_head = max(0, head - ELIDE_CONTEXT_CHARS)
     drop_tail = max(0, tail - ELIDE_CONTEXT_CHARS)
     if drop_head + drop_tail < ELIDE_MIN_CHARS:

@@ -7,13 +7,14 @@ session waiting on work that is still running (leave it alone) and one holding a
 finished task's notification it never picked up (go type something). Both look
 identical from the outside: quiet session, no output, status says busy.
 """
+import functools
 import json
 import os
 import time
 import unittest
 
 from core import patrol, transcripts
-from tests.helpers import scratch_dir, write_jsonl
+from tests.helpers import queue_op, scratch_dir, user_row, write_jsonl
 
 
 def _launch(tid, name, inp):
@@ -55,13 +56,9 @@ def _notification(task_id, tool_use_id="", status="completed", summary="Agent fi
             f"<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>")
 
 
-def _queue(op, body, ts="2026-09-08T21:00:33Z"):
-    return {"type": "queue-operation", "operation": op, "timestamp": ts, "content": body}
-
-
-def _delivered(body, ts="2026-09-08T21:16:11Z"):
-    """The notification arriving as a user turn — the session took it."""
-    return {"type": "user", "timestamp": ts, "message": {"content": body}}
+_queue = functools.partial(queue_op, ts="2026-09-08T21:00:33Z")
+# The notification arriving as a user turn — the session took it.
+_delivered = functools.partial(user_row, ts="2026-09-08T21:16:11Z")
 
 
 # What each kind of launch answers at once, naming the <task-id> its notices carry.
@@ -229,8 +226,7 @@ class BackgroundLedgerTests(unittest.TestCase):
             _launch("t1", "Agent", {"description": "W6 facts"}),
             _end_turn("等着"),
             _queue("enqueue", _notification("task1", "t1")),
-            {"type": "queue-operation", "operation": "dequeue",
-             "timestamp": "2026-09-08T21:16:11Z", "content": None},
+            _queue("dequeue", ts="2026-09-08T21:16:11Z"),
         ])
         self.assertEqual(got, [])
 
@@ -336,7 +332,7 @@ class ClearedSessionTests(unittest.TestCase):
         # The queue outlives the /clear; a `dequeue` names nothing, so it settles
         # whatever was waiting, the old transcript's notices included.
         self._file("old", [*self._bash(), _queue("enqueue", _notification("task1", "t1"))])
-        new = self._file("new", [*_clear(), _queue("dequeue", None)])
+        new = self._file("new", [*_clear(), _queue("dequeue")])
         self.assertEqual(self._tasks(new), [])
 
     def test_work_that_finished_before_the_clear_stays_finished(self):
@@ -441,7 +437,7 @@ class ClassifyTests(unittest.TestCase):
         # Read from a fixed tail of rows, the card lost the reply behind them:
         # no text, and an hour on "closeable" for a turn still waiting on the
         # person's answer.
-        rows = [_end_turn(f"跑完了。\n\n{patrol.ASK_MARK}A 还是 B？"), *_idle_compaction()]
+        rows = [_end_turn(f"跑完了。\n\n{transcripts.ASK_MARK}A 还是 B？"), *_idle_compaction()]
         got = self._classify(rows, idle_seconds=7200)
         self.assertEqual((got["triage"], got["triage_reason"]), ("completed", "在问：A 还是 B？"))
         self.assertEqual(transcripts.current_task_hint(write_jsonl(rows, ensure_ascii=False)),
@@ -484,7 +480,7 @@ class MountHungTriageTests(unittest.TestCase):
 
 class AskedInWordsTests(unittest.TestCase):
     """A turn that ends on a question only the person can answer says the question on
-    its card when the session marks it (patrol.ASK_MARK), and is still a finished turn:
+    its card when the session marks it (transcripts.ASK_MARK), and is still a finished turn:
     nothing that alarms (the red bar, a notification) fires for it."""
 
     def _classify(self, text):
@@ -492,17 +488,17 @@ class AskedInWordsTests(unittest.TestCase):
                                 "transcript_path": str(write_jsonl([_end_turn(text)]))})
 
     def test_a_marked_question_shows_on_a_finished_card(self):
-        got = self._classify(f"改完了两处。\n\n{patrol.ASK_MARK}A 还是 B？\n\n理由见上。")
+        got = self._classify(f"改完了两处。\n\n{transcripts.ASK_MARK}A 还是 B？\n\n理由见上。")
         self.assertEqual(got["triage"], "completed")
         self.assertEqual(got["triage_reason"], "在问：A 还是 B？")
 
     def test_the_mark_may_open_a_bullet_or_bold_line(self):
-        for line in (f"- {patrol.ASK_MARK} 要不要合并？", f"**{patrol.ASK_MARK}** 要不要合并？"):
+        for line in (f"- {transcripts.ASK_MARK} 要不要合并？", f"**{transcripts.ASK_MARK}** 要不要合并？"):
             with self.subTest(line):
-                self.assertEqual(patrol.asked_in(line), "要不要合并？")
+                self.assertEqual(transcripts.asked_in(line), "要不要合并？")
 
     def test_a_question_without_the_mark_is_a_finished_turn(self):
         self.assertEqual(self._classify("要不要合并？")["triage"], "completed")
 
     def test_the_mark_quoted_mid_line_asks_nothing(self):
-        self.assertEqual(self._classify(f"卡片认 {patrol.ASK_MARK} 开头的行")["triage"], "completed")
+        self.assertEqual(self._classify(f"卡片认 {transcripts.ASK_MARK} 开头的行")["triage"], "completed")

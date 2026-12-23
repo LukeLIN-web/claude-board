@@ -2,6 +2,7 @@
 reliable dashboard-sent tracker (core.promptqueue)."""
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 from core import actions, promptqueue, transcripts
@@ -179,8 +180,13 @@ class PromptQueueTests(unittest.TestCase):
 
 
 def _iso(ts: float) -> str:
-    from datetime import datetime, timezone
     return datetime.fromtimestamp(ts, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _tool_row(ts: float) -> dict:
+    return {"type": "assistant", "timestamp": _iso(ts),
+            "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}}
 
 
 class ConsumedPromptTextsTests(unittest.TestCase):
@@ -188,11 +194,6 @@ class ConsumedPromptTextsTests(unittest.TestCase):
 
     def setUp(self):
         self.t0 = time.time()
-
-    def _noise_row(self, ts: float) -> dict:
-        return {"type": "assistant", "timestamp": _iso(ts),
-                "message": {"role": "assistant", "content": [
-                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}}
 
     def test_queue_operation_remove_counts_as_consumed(self):
         # A prompt sent while Claude is busy never gets a type:"user" row — the
@@ -210,11 +211,11 @@ class ConsumedPromptTextsTests(unittest.TestCase):
         p = write_jsonl([queue_op("enqueue", "still waiting", _iso(self.t0 + 1))])
         self.assertEqual(transcripts.consumed_prompt_texts(p, since=self.t0), [])
 
-    def test_user_row_far_beyond_the_old_100_line_window(self):
-        # The old reconcile window was the last 100 raw rows; a busy session
-        # buries the user row under tool noise, so it never reconciled.
+    def test_user_row_buried_under_tool_rows(self):
+        # A busy session writes hundreds of rows after the prompt: no window of
+        # the last N rows would find it.
         rows = [user_row("update the docs", _iso(self.t0 + 1))]
-        rows += [self._noise_row(self.t0 + 2 + i) for i in range(300)]
+        rows += [_tool_row(self.t0 + 2 + i) for i in range(300)]
         got = transcripts.consumed_prompt_texts(write_jsonl(rows), since=self.t0)
         self.assertEqual([t for _, t in got], ["update the docs"])
 
@@ -300,10 +301,7 @@ class QueueReconcileIntegrationTests(unittest.TestCase):
             queue_op("enqueue", "run the eval", _iso(t0 + 1)),
             queue_op("remove", "run the eval", _iso(t0 + 5)),
         ]
-        rows += [{"type": "assistant", "timestamp": _iso(t0 + 6 + i),
-                  "message": {"role": "assistant", "content": [
-                      {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}}
-                 for i in range(200)]
+        rows += [_tool_row(t0 + 6 + i) for i in range(200)]
         self.assertEqual(promptqueue.pending(1, str(write_jsonl(rows))), [])
 
     def test_still_enqueued_prompt_stays_on_the_card(self):
