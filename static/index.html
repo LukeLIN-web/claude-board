@@ -608,8 +608,7 @@
                   </template>
                 </div>
                 <!-- you-should-know suggestion — scraped from above the input box while it is up. -->
-                <div x-show="w.tip" class="text-[10px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5"
-                     style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"
+                <div x-show="w.tip" class="text-[10px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5 line-clamp-3"
                      :title="w.tip" x-text="'✦ ' + (w.tip || '')"></div>
                 <!-- Latest /btw aside: scraped from its overlay (it is never in the transcript).
                      A snapshot built just before a dismiss can still carry it, flagged. -->
@@ -625,8 +624,7 @@
                     <div class="font-medium truncate" x-show="w.btw?.question" x-text="w.btw?.question"></div>
                     <div x-show="w.btw?.pending" class="italic text-teal-600">✽ answering…</div>
                     <div x-show="!w.btw?.pending">
-                      <div class="whitespace-pre-line"
-                           :style="btwExpanded[btwKey(w)] ? '' : 'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;'"
+                      <div class="whitespace-pre-line" :class="btwExpanded[btwKey(w)] ? '' : 'line-clamp-3'"
                            x-text="w.btw?.answer"></div>
                       <button x-show="btwIsLong(w)" @click.stop="btwExpanded[btwKey(w)] = !btwExpanded[btwKey(w)]"
                               class="text-teal-600 hover:text-teal-800 underline"
@@ -1749,7 +1747,7 @@ function fleet() {
         if (w.hidden || was === undefined || was === w.triage || !say[w.triage]) continue;
         if (w.triage === 'completed' && was === 'closeable') continue;
         const n = new Notification(`${w.name || w.project_name} ${say[w.triage]}`,
-          { body: (w.triage === 'waiting_perm' ? w.permission_msg : w.triage_reason) || '',
+          { body: this.cardText(w, w.triage === 'waiting_perm' ? w.permission_msg : w.triage_reason) || '',
             tag: w.key });
         n.onclick = () => { window.focus(); this.focusWindow(w.key); n.close(); };
       }

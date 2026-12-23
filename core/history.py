@@ -33,8 +33,8 @@ class HistorySession:
     project: str
     project_name: str
     first_input: str
-    first_ts: str
-    last_ts: str
+    first_ts: int | str   # epoch ms from history.jsonl, ISO from Codex and OpenCode
+    last_ts: int | str
     transcript_path: Optional[str]
     transcript_size: int
     transcript_mtime: int
