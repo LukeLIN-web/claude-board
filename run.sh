@@ -19,12 +19,11 @@ if ! python -c "import fastapi" 2>/dev/null; then
     pip install -q -e .
 fi
 
-echo "[claude-fleet] listening on http://127.0.0.1:${PORT}"
+case "${1:-start}" in
+start | restart) echo "[claude-fleet] board at http://127.0.0.1:${PORT}" ;;
+esac
 
-# Foreground mode is intentionally unsupervised: it belongs to the calling
-# terminal and Ctrl-C should stop it. Detached mode goes through the supervisor,
-# which survives the shell and restarts uvicorn whenever it exits. Both launch
-# the same way (exec_board, scripts/env.sh).
+# Foreground mode belongs to the calling terminal: unsupervised, so Ctrl-C stops it.
 if [ -n "$CLAUDE_FLEET_FOREGROUND" ]; then
     exec_board
 fi

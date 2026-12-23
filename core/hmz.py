@@ -693,13 +693,13 @@ def hmz_window_dicts() -> list[dict]:
         if waiting:
             q = waiting[0]
             more = f"（还有 {len(waiting) - 1} 个）" if len(waiting) > 1 else ""
-            tri = patrol._triage("asking", f"{q.get('role') or 'flow'} 在问：{q.get('text', '')[:200]}{more}",
-                                 "在下面输入框回答" if q.get("mode") == "listen" else "去终端填表回答")
+            where = "" if q.get("mode") == "listen" else "，去终端填表回答"
+            tri = patrol._triage("asking", f"{q.get('role') or 'flow'} 在问：{q.get('text', '')[:200]}{more}{where}")
         # Not waiting_perm: that card's Quick Approve would type "1" into it.
         elif asked:
-            tri = patrol._triage("stalled", f"在问：{asked}", f"去终端回答（{keys}）")
+            tri = patrol._triage("stalled", f"在问：{asked}，去终端回答（{keys}）")
         elif crumb:
-            tri = patrol._triage("stalled", f"停在菜单：{crumb}", "去终端填完并 Save")
+            tri = patrol._triage("stalled", f"停在菜单：{crumb}，去终端填完并 Save")
         models = _models(began)
         d.update({
             "permission_msg": None,

@@ -31,8 +31,8 @@ never from real sessions — please keep it that way.
 
 - Run what CI runs; the header of `.github/workflows/ci.yml` lists the commands.
 - If you changed how the board reads or drives a Claude Code screen, also run
-  `pytest tests/live --run-live -v` on a machine with `claude` and `tmux` (two
-  short haiku turns).
+  `pytest tests/live --run-live -v` on a machine with `claude` and `tmux` (it
+  spends a few haiku turns).
 - Keep the frontend dependency-free (Alpine.js + Tailwind via CDN, no npm build).
 - Don't commit anything machine-specific: home paths, usernames, internal
   hostnames, API keys, or org-internal identifiers. `scripts/secrets-audit.py`

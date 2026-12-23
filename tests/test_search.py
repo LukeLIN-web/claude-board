@@ -263,5 +263,19 @@ class OpenCodeSearchTests(unittest.TestCase):
         self.assertIn("the plans", snippet)
 
 
+class OpenCodeActivityTests(unittest.TestCase):
+    def test_memories_and_skills_are_counted_from_the_tool_calls(self):
+        got = opencode._activity([
+            ("skill", {"name": "deploy"}),
+            ("read", {"filePath": "/h/.claude/projects/-p/memory/notes.md"}),
+            ("edit", {"filePath": "/h/.claude/projects/-p/memory/notes.md"}),
+            ("bash", {"command": "cat /h/.claude/skills/verify/SKILL.md"}),
+        ])
+        self.assertEqual(got["skills_used"], ["deploy"])
+        self.assertEqual(got["skill_breakdown"]["per_skill_bash_refs"], {"verify": 1})
+        self.assertEqual(got["memory_ops"], [{"name": "notes", "operation": "read"},
+                                             {"name": "notes", "operation": "edit"}])
+
+
 if __name__ == "__main__":
     unittest.main()

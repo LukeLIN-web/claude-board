@@ -31,15 +31,14 @@ TRIAGE_PRIORITY = {
     "closeable": 4,
 }
 
-def _triage(triage: str, reason: str, suggestion: str = "") -> dict:
+def _triage(triage: str, reason: str) -> dict:
     """A card's triage fields."""
-    return {"triage": triage, "triage_reason": reason, "triage_suggestion": suggestion}
+    return {"triage": triage, "triage_reason": reason}
 
 
 def _asking(asked: str) -> dict:
     """Triage for a finished turn that put a question to the user."""
-    return {**_triage("completed", f"在问：{asked[:200]}", "在下面输入框回答"),
-            "awaiting_reply": True}
+    return {**_triage("completed", f"在问：{asked[:200]}"), "awaiting_reply": True}
 
 
 @memo_by_file
@@ -67,14 +66,14 @@ def _last_assistant_info(transcript_path: str) -> Optional[dict]:
 def classify(window_dict: dict) -> dict:
     """Classify a window dict (from sessions.snapshot) into a triage state.
 
-    Returns the card's triage/triage_reason/triage_suggestion fields.
+    Returns the card's triage/triage_reason fields.
     """
     status = window_dict.get("status", "unknown")
     idle = window_dict.get("idle_seconds", 0)
     transcript = window_dict.get("transcript_path")
 
     if status == "waiting":
-        return _triage("waiting_perm", window_dict.get("waiting_for") or "等待授权", "去终端批准")
+        return _triage("waiting_perm", window_dict.get("waiting_for") or "等待授权")
 
     # Ahead of the busy shortcut: a session holding a finished task's undelivered
     # notification keeps reporting itself busy, and work that is done and unread
@@ -83,8 +82,7 @@ def classify(window_dict: dict) -> dict:
              if t.get("state") == "undelivered"
              and time.time() - (t.get("ts") or 0) >= DELIVERY_GRACE]
     if stuck:
-        return _triage("stalled", f"后台任务已完成但通知没被取走{_count(stuck)}。{_what(stuck[0])}",
-                       "去终端敲一下")
+        return _triage("stalled", f"后台任务已完成但通知没被取走{_count(stuck)}，去终端敲一下。{_what(stuck[0])}")
 
     if status == "busy" and idle < IDLE_THRESHOLD:
         return _triage("working", "正在工作")
@@ -93,7 +91,7 @@ def classify(window_dict: dict) -> dict:
         return _triage("working", "shell 进程运行中")
 
     if not transcript:
-        return _triage("closeable", "无 transcript 记录", "可以关闭")
+        return _triage("closeable", "无 transcript 记录")
 
     # Async work still out: a backgrounded Bash, a persistent Monitor, a subagent.
     # app.py fills this in before classifying (transcripts.extract_background_tasks).
@@ -104,7 +102,7 @@ def classify(window_dict: dict) -> dict:
 
     info = _last_assistant_info(transcript)
     if not info:
-        return _triage("closeable", "transcript 为空", "可以关闭")
+        return _triage("closeable", "transcript 为空")
 
     stop = info["stop_reason"]
 
@@ -114,19 +112,18 @@ def classify(window_dict: dict) -> dict:
     if stop == "end_turn":
         summary = info["last_text"].split("\n")[0][:80]
         if idle >= CLOSEABLE_THRESHOLD:
-            return _triage("closeable", f"已完成，空闲 {IDLE}。{summary}", "可以关闭")
-        return _triage("completed", f"已完成，空闲 {IDLE}。{summary}", "建议 review")
+            return _triage("closeable", f"已完成，空闲 {IDLE}。{summary}")
+        return _triage("completed", f"已完成，空闲 {IDLE}。{summary}")
 
     if stop == "tool_use":
         tool = info["last_tool"]
         if status == "busy":
             return _triage("working", f"正在执行 {tool}" if tool else "正在工作")
-        return _triage("stalled", f"停在 {tool}，空闲 {IDLE}" if tool else f"中途停止，空闲 {IDLE}",
-                       "需要用户介入")
+        return _triage("stalled", f"停在 {tool}，空闲 {IDLE}" if tool else f"中途停止，空闲 {IDLE}")
 
     # Fallback
     if idle >= CLOSEABLE_THRESHOLD:
-        return _triage("closeable", f"空闲 {IDLE}", "可以关闭")
+        return _triage("closeable", f"空闲 {IDLE}")
     return _triage("completed" if idle >= IDLE_THRESHOLD else "working", f"空闲 {IDLE}")
 
 
@@ -140,9 +137,9 @@ def classify_idle(status: str, idle: int, task: str) -> dict:
         return _asking(asked)
     tail = f"。{task}" if task else ""
     if idle >= CLOSEABLE_THRESHOLD:
-        return _triage("closeable", f"空闲 {IDLE}{tail}", "可以关闭")
+        return _triage("closeable", f"空闲 {IDLE}{tail}")
     if idle >= IDLE_THRESHOLD:
-        return _triage("completed", f"已完成，空闲 {IDLE}{tail}", "建议 review")
+        return _triage("completed", f"已完成，空闲 {IDLE}{tail}")
     return _triage("completed", f"空闲 {IDLE}{tail}")
 
 
@@ -162,8 +159,7 @@ def classify_mount_hung(stuck: list[tuple[float, str, str]]) -> dict:
     since, args, kind = stuck[0]
     many = f"（{len(stuck)} 个进程）" if len(stuck) > 1 else ""
     return _triage("stalled",
-                   f"{kind} 挂住{many}，{time.strftime('%H:%M', time.localtime(since))} 起没动过。{args[:80]}",
-                   _MOUNT_FIX[kind])
+                   f"{kind} 挂住{many}，{time.strftime('%H:%M', time.localtime(since))} 起没动过，{_MOUNT_FIX[kind]}。{args[:80]}")
 
 
 def _count(tasks: list) -> str:

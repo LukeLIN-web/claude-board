@@ -181,8 +181,12 @@ show the cards claimed and the jobs waiting for one through
 its docstring, and `scripts/gpu_busy.py` for whose launch goes first). A
 machine whose jobs you want on the page needs a board even with no sessions of
 its own. To look back at who held or waited for a card, read
-`~/.claude/fleet_gpulog/` on that machine: one JSONL file a month, a line each
-time the holders change (see `core/gpus.py`).
+`~/.claude/fleet_gpulog/` on that machine (see `core/gpus.py`).
+
+### Host memory on shared machines
+
+Before starting a training, inference or eval job on a shared machine, read the
+[memory rules](docs/memory-maintenance.md) (in Chinese).
 
 ## Acknowledgements
 
