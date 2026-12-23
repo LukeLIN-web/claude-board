@@ -1149,8 +1149,8 @@
   </div>
 </main>
 
-<!-- Toast -->
-<div class="fixed bottom-4 right-4 z-50 space-y-2">
+<!-- Toasts lie over the timeline's prompt box on a phone, so taps go through them. -->
+<div class="fixed bottom-4 right-4 z-50 space-y-2 pointer-events-none">
   <template x-for="t in toasts" :key="t.id">
     <div class="toast-enter bg-gray-900 text-white text-sm rounded-lg px-4 py-2 shadow-lg max-w-sm"
          x-text="t.msg"></div>
