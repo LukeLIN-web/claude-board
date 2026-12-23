@@ -7,45 +7,34 @@ shape as Claude Code's, so the board types into it on Claude's send path.
 What the card reports comes from the run, not the TUI. Every run of a flow is an
 epic, ~/.hmz/epics/<workspace>/<when>-<which>/epic.jsonl, one event a line:
 `began` (flow, task, the agent each role runs, the `budget`), `opened` (a
-session an agent opened), `called` / `returned` (a flow it called), `usage`
-(what the run came to, written as it ends) and `ended` (`how`: done, failed or
-stopped). <workspace> is the cwd with every non-alphanumeric character turned
-into "-", and the TUI reopens on the newest run of its directory — so the card
-reads that one: begun and not ended means a flow is running.
+session an agent opened, written once its first turn has landed), `called` /
+`returned` (a flow it called), `usage` (what the run came to, written as it
+ends) and `ended` (`how`: done, failed or stopped). <workspace> is the cwd with
+every non-alphanumeric character turned into "-", and the TUI reopens on the
+newest run of its directory — so the card reads that one: begun and not ended
+means a flow is running.
 
-The run's course on the card — what it is on now, and the run's own lines on
-its timeline — comes from that epic: what it began on, each session opened, each
-flow it called and when that returned, how it ended. Beside it hmz keeps far
-more: a record per called flow (epic.<flow>_<id>.jsonl), every session its agents
-opened (sessions/), the engine's journal (resume.jsonl). A long run piles up
-hundreds of those and tens of MB, and reading them all on every refresh once
-kept a host's board from answering at all. The records and the journal are not
-read. What the agents said is, but only the newest of it: the tails of the
-session logs written last (see _said). An `opened` line is written once a
-session's first turn has landed, so a flow an hour into its first turn has
-nothing on the epic past `began`, while its log has been filling all along.
+Beside the epic hmz keeps a record per called flow (epic.<flow>_<id>.jsonl) and
+the engine's journal (resume.jsonl): hundreds of files and tens of MB on a long
+run, more than a refresh can read, and not read here. The sessions its agents
+opened (sessions/<cli>/, laid out as that CLI lays out its home) are read: the
+newest of what they say goes on the timeline (_said), and while the run is on
+its bill is summed from the tokens they report, priced as hmz's status bar
+prices them (_spending). A run that is over carries hmz's own figures on its
+`usage` line — `cost` in USD, the `output_tokens` its agents wrote, the
+`seconds` they spent in turns — and no log is read for them. The `budget` caps
+what a run may spend (`duration`, `cost`, `output_tokens`), and its `graceful`
+says what happens to the turn under way when a cap is hit: let finish and the
+next refused (the default), or cut off at once.
 
-What a run spends is on the card too. hmz's status bar bills a run as it goes
-off the logs its agents write — each turn's tokens by kind, priced per model
-from its copy of openllmprices.com (see _price_list) — and the card reads the
-same logs the same way while the run is on: every log under its sessions/,
-<cli>/ laid out as that CLI lays out its home, each read on from where the last
-poll stopped (see _spending). A run that is over carries hmz's own figures
-instead, on its `usage` line: `cost` in USD, the `output_tokens` its agents
-wrote, the `seconds` they spent in turns — and then no log is read at all. The
-`budget` caps what a run may spend (`duration`, `cost`, `output_tokens`; the chat flow runs under
-`cost: Infinity`, no cap), and its `graceful` says what happens to the turn
-under way when a cap is hit: let finish and the next refused (the default), or
-cut off at once — "even mid-turn", as hmz's own budget menu words it.
+~/.hmz is $HUMANIZE_HOME when the hmz was started with one. It was ~/.humanize
+until hmz renamed it: a newer hmz moves the old one over the first time it runs,
+and an older one goes on using it.
 
-~/.hmz is $HUMANIZE_HOME when the hmz was started with one, as hmz's own
-`home()` has it. It was ~/.humanize until hmz renamed it: a newer hmz moves the
-old one over the first time it runs, and an older one goes on using it.
-
-hmz's `/clear` clears its screen and nothing else: there is no context to clear,
-a run's agents being made for that run, and every run stays where it was. So
-the card, which reads the run rather than the screen, clears itself — from the
-newest `/clear` on it shows only what came after (see cleared_at_ms).
+hmz's `/clear` clears its screen and nothing else: a run's agents are made for
+that run, so there is no context to clear, and every run stays where it was. The
+card, which reads the run rather than the screen, clears itself: from the newest
+`/clear` on it shows only what came after (see cleared_at_ms).
 """
 from __future__ import annotations
 
@@ -118,20 +107,18 @@ def _is_interactive_hmz(args: str) -> bool:
 
 
 def _home(pid: int) -> Path:
-    """Where hmz `pid` keeps its runs and its history."""
+    """Where hmz `pid` keeps its runs and its history: $HUMANIZE_HOME, else
+    ~/.hmz once there is one — from then on hmz uses it and leaves the old one
+    alone — else ~/.humanize, which an hmz from before the rename keeps."""
     v = proc_environ(pid).get("HUMANIZE_HOME")
-    return Path(v) if v else _default_home()
-
-
-def _default_home() -> Path:
-    """~/.hmz once there is one — hmz uses it, and leaves the old one alone,
-    from then on — else ~/.humanize, which an hmz from before the rename keeps."""
+    if v:
+        return Path(v)
     return HMZ_HOME if HMZ_HOME.exists() or not HMZ_HOME_WAS.exists() else HMZ_HOME_WAS
 
 
-def _latest_epic(cwd: str, home: Optional[Path] = None) -> Optional[Path]:
+def _latest_epic(cwd: str, home: Path) -> Optional[Path]:
     """epic.jsonl of the newest run in `cwd`, or None before the first one."""
-    runs = (home or _default_home()) / "epics" / _PLAIN.sub("-", cwd)
+    runs = home / "epics" / _PLAIN.sub("-", cwd)
     try:
         names = sorted(os.listdir(runs), reverse=True)
     except OSError:
@@ -145,10 +132,7 @@ def _latest_epic(cwd: str, home: Optional[Path] = None) -> Optional[Path]:
 # it changes only as a flow is called or returns.
 @transcripts.memo_by_file
 def _events(path: Path) -> list[dict]:
-    try:
-        return list(codex._records(path))
-    except OSError:
-        return []
+    return list(codex._records(path))
 
 
 def _began(events: list[dict]) -> dict:
@@ -189,27 +173,21 @@ def _machine(pid: int) -> Path:
 
 
 def _price_list(pid: int) -> Path:
-    """hmz `pid`'s copy of the price list. hmz keeps it in its machine's
-    directory now (_machine) — a copy of what anybody can fetch again, nothing
-    for the machines sharing a home to share — and kept it in its home before:
-    the newer place wins where there is a list in both."""
+    """hmz `pid`'s copy of the price list (openllmprices.com's). hmz keeps it in
+    its machine's directory (_machine) and kept it in its home before: the newer
+    place wins where there is a list in both."""
     newer = _machine(pid) / "prices.json"
     older = _home(pid) / "prices.json"
     return older if not newer.is_file() and older.is_file() else newer
 
 
 # ---- what a run spends ----
-#
-# hmz's status bar bills a run as it goes: the tokens each session's log reports,
-# summed by kind and priced per model. The card reads the same logs the same way,
-# and a run that is over carries hmz's own total, which wins.
 
-#: The kinds of token hmz counts, under the names its price list prices them by.
-_KINDS = ("input", "output", "cache_read", "cache_write")
-#: What a Claude transcript calls each, on the `usage` of every assistant message.
-_CLAUDE_USAGE = {"input": "input_tokens", "output": "output_tokens",
-                 "cache_read": "cache_read_input_tokens",
-                 "cache_write": "cache_creation_input_tokens"}
+#: The kinds of token hmz counts, by the names its price list prices them under,
+#: with what a Claude transcript calls each on an assistant message's `usage`.
+_KINDS = {"input": "input_tokens", "output": "output_tokens",
+          "cache_read": "cache_read_input_tokens",
+          "cache_write": "cache_creation_input_tokens"}
 
 # Where each CLI logs a session under the run's own directory for it: Claude's
 # projects/<dir>/<id>.jsonl, and the transcript a sub-agent it starts writes under
@@ -270,7 +248,7 @@ def _fold_claude(st: dict, d: dict) -> None:
         return
     st["seen"].add(ident)
     into = st["spent"].setdefault(str(msg.get("model") or ""), {})
-    for kind, name in _CLAUDE_USAGE.items():
+    for kind, name in _KINDS.items():
         n = usage.get(name)
         if isinstance(n, (int, float)) and n > 0:
             into[kind] = into.get(kind, 0) + int(n)
@@ -319,7 +297,7 @@ def _prices(path: Path) -> dict[str, dict[str, float]]:
     where there is none."""
     index: dict[str, dict[str, float]] = {}
     try:
-        models = json.loads(Path(path).read_text()).get("models") or {}
+        models = json.loads(path.read_text()).get("models") or {}
     except Exception:
         models = {}
     for ident, m in (models.items() if isinstance(models, dict) else []):
@@ -354,12 +332,18 @@ def _cost(kinds: dict[str, int], per: dict[str, float]) -> Optional[float]:
     not priced on its own is an input token, a cache read not priced is left
     out, so the figure is never more than the truth. None when nothing was
     priced at all."""
-    total, priced = 0.0, False
+    total: Optional[float] = None
     for kind, n in kinds.items():
         rate = per.get(kind, per.get("input") if kind == "cache_write" else None)
-        if rate is not None and n > 0:
-            total, priced = total + n * rate / 1_000_000, True
-    return total if priced else None
+        if rate is not None:
+            total = (total or 0.0) + n * rate / 1_000_000
+    return total
+
+
+def _number(value) -> Optional[float]:
+    """`value` of a budget where it is a cap; None for null, which is no cap,
+    and for the "Infinity" hmz writes for no cap on money."""
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
 _ISO_DURATION = re.compile(r"^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?"
@@ -369,8 +353,9 @@ _ISO_DURATION = re.compile(r"^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?"
 def _seconds(duration) -> Optional[float]:
     """Seconds of a budget's `duration`: ISO 8601 as hmz writes it (`PT15H`,
     `P1DT2H30M`), or a bare number."""
-    if isinstance(duration, (int, float)) and not isinstance(duration, bool):
-        return float(duration)
+    bare = _number(duration)
+    if bare is not None:
+        return bare
     m = _ISO_DURATION.match(str(duration or ""))
     if not m or not any(m.groups()):
         return None
@@ -384,13 +369,8 @@ def _budget(began: dict) -> Optional[dict]:
     b = began.get("budget")
     if not isinstance(b, dict):
         return None
-    cost, out = b.get("cost"), b.get("output_tokens")
-    # "Infinity" is how hmz writes no cap on money, the chat flow's budget.
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or math.isinf(cost):
-        cost = None
-    if isinstance(out, bool) or not isinstance(out, (int, float)):
-        out = None
-    return {"cost": float(cost) if cost is not None else None,
+    out = _number(b.get("output_tokens"))
+    return {"cost": _number(b.get("cost")),
             "duration_s": _seconds(b.get("duration")),
             "output_tokens": int(out) if out is not None else None,
             "graceful": b.get("graceful") is not False}
@@ -462,63 +442,60 @@ def _spending(epic: Optional[Path], events: list[dict], prices_at: Path,
     ELAPSED, for the page to fill in from `elapsed_s`)."""
     began, end = _began(events), _ended(events)
     usage = next((e for e in reversed(events) if e.get("event") == "usage"), None)
-    prices = _prices(prices_at)
     tokens: dict[str, int] = {}
-    models: list[str] = []
-    cost, priced, floor = 0.0, False, False
-    # Once the run has ended its own total is on the `usage` line: no log to read.
-    for log, backend in (_billed(epic) if epic and not usage else []):
-        for model, kinds in _spent_in(log, backend).items():
-            for kind, n in kinds.items():
-                tokens[kind] = tokens.get(kind, 0) + n
-            if model and model not in models:
-                models.append(model)
-            per = _price(model, prices) if prices else None
-            billed = _cost(kinds, per) if per else None
-            if billed is None:
-                floor = floor or any(kinds.values())
-            else:
-                cost, priced = cost + billed, True
-    out = tokens.get("output", 0)
-    at = transcripts._parse_ts(str(began.get("at") or ""))
+    cost: Optional[float] = None
     elapsed: Optional[float] = None
-    running = False
+    floor = running = False
     if usage:
-        # hmz's own figures, written as the run ended: what it billed, whatever
-        # the list prices, and the time its agents spent in turns.
-        cost = float(usage.get("cost") or 0.0)
-        priced, floor = cost > 0, False
-        out = int(usage.get("output_tokens") or out)
+        # hmz's own figures: what it billed, whatever the list prices, and the
+        # time its agents spent in turns.
+        cost = float(usage.get("cost") or 0.0) or None
+        out = int(usage.get("output_tokens") or 0)
         elapsed = float(usage.get("seconds") or 0.0)
-    elif at and end:
-        elapsed = max(0.0, transcripts._parse_ts(str(end.get("at") or "")) - at)
-    elif at:
-        elapsed = max(0.0, (time.time() if now is None else now) - at)
-        running = True
+        title = "hmz's own total, written as the run ended"
+    else:
+        prices = _prices(prices_at)
+        models: list[str] = []
+        for log, backend in _billed(epic) if epic else []:
+            for model, kinds in _spent_in(log, backend).items():
+                for kind, n in kinds.items():
+                    tokens[kind] = tokens.get(kind, 0) + n
+                if model and model not in models:
+                    models.append(model)
+                billed = _cost(kinds, _price(model, prices) or {})
+                if billed is not None:
+                    cost = (cost or 0.0) + billed
+                elif kinds:
+                    floor = True
+        out = tokens.get("output", 0)
+        at = transcripts._parse_ts(str(began.get("at") or ""))
+        if at:
+            running = not end
+            until = (transcripts._parse_ts(str(end.get("at") or "")) if end
+                     else time.time() if now is None else now)
+            elapsed = max(0.0, until - at)
+        title = " · ".join(f"{k} {_thousands(tokens[k])}" for k in _KINDS if tokens.get(k))
+        if models:
+            title += (" — " if title else "") + ", ".join(models)
+        if floor:
+            title += " · + a model the price list lacks: its tokens are counted, not billed"
     budget = _budget(began)
-    over = budget is not None and (
-        (budget["cost"] is not None and priced and cost >= budget["cost"])
-        or (budget["duration_s"] is not None and elapsed is not None
-            and elapsed >= budget["duration_s"])
-        or (budget["output_tokens"] is not None and out >= budget["output_tokens"]))
+    over = budget is not None and any(
+        cap is not None and spent is not None and spent >= cap
+        for cap, spent in ((budget["cost"], cost), (budget["duration_s"], elapsed),
+                           (budget["output_tokens"], out)))
     parts: list[str] = []
-    if priced:
+    if cost is not None:
         parts.append(_money(cost) + ("+" if floor else ""))
     if out:
         parts.append(f"{_thousands(out)} out")
     if elapsed is not None:
         parts.append(ELAPSED if running else _clock(elapsed))
-    title = " · ".join(f"{k} {_thousands(tokens[k])}" for k in _KINDS if tokens.get(k))
-    if models:
-        title += (" — " if title else "") + ", ".join(models)
-    if floor:
-        title += " · + a model the price list lacks: its tokens are counted, not billed"
-    if usage:
-        title = "hmz's own total, written as the run ended" + (" · " + title if title else "")
-    return {"cost": cost if priced else None, "cost_floor": floor, "tokens": tokens,
+    return {"cost": cost, "cost_floor": floor, "tokens": tokens,
             "output_tokens": out, "elapsed_s": elapsed, "budget": budget, "over_budget": over,
             "spend_label": " · ".join(parts), "spend_title": title,
             "budget_label": _budget_label(budget)}
+
 
 def _current_task(events: list[dict]) -> str:
     """`<flow> · <what it is on>`, off the run's own lines: the flows it called
@@ -562,9 +539,8 @@ def _discover() -> list[tuple[Window, list[dict]]]:
         tty = _ps_tty(info.tty)
         if not tty or not _is_interactive_hmz(info.args):
             continue
-        # hmz starts helpers of its own under the same command line and terminal
-        # (seen live: three `hmz` pids for one interface); the card is the one
-        # that started them, or a helper shows as a second card on its pane.
+        # hmz starts helpers of its own under the same command line and terminal;
+        # the card is the one that started them.
         parent = table.get(info.ppid)
         if parent is not None and _is_interactive_hmz(parent.args):
             continue
@@ -674,15 +650,6 @@ def held(w: Window) -> tuple[str, str, str]:
     return asked, keys, "" if asked else _crumb(lines)
 
 
-def _held_note(w: Window) -> Optional[str]:
-    """What the timeline says while hmz `w` waits on its own terminal (see
-    held), or None."""
-    asked, keys, crumb = held(w)
-    if asked:
-        return QUESTION_NOTE.format(asked, keys)
-    return MENU_NOTE.format(crumb) if crumb else None
-
-
 def live_timeline(w: Window, limit: int) -> dict:
     """A live hmz card's timeline: its `events` (see hmz_timeline), with what was
     typed into it too — hmz takes a line it then refuses, and that line is in
@@ -690,10 +657,15 @@ def live_timeline(w: Window, limit: int) -> dict:
     lines = typed(w.pid, w.cwd, w.started_at)
     cleared = cleared_at_ms(lines, codex.cleared_at_ms(w.pid))
     events = hmz_timeline(w.transcript_path, limit=limit, typed=lines, since_ms=cleared)
-    note = _held_note(w)
-    if note is None and cleared and not events:
+    asked, keys, crumb = held(w)
+    note = None
+    if asked:
+        note = QUESTION_NOTE.format(asked, keys)
+    elif crumb:
+        note = MENU_NOTE.format(crumb)
+    elif cleared and not events:
         note = CLEARED_NOTE
-    elif note is None and not w.transcript_path:
+    elif not w.transcript_path:
         note = TYPED_NO_RUN_NOTE if lines else NO_RUN_NOTE
     return {"events": events, "note": note}
 
@@ -941,8 +913,7 @@ def refused(pid: int, cwd: str, pane: str, text: str) -> str:
     hmz slow to act on Enter (its first start on a host) still shows the line in
     its composer, so the send presses Enter again (tmux.send_text_confirmed), and
     hmz then takes the line twice: the first copy starts the flow, the second is
-    refused because that flow runs. Seen live: the run began, and the send was
-    reported as "taken but not run". A run going in `cwd` on the task this line
+    refused because that flow runs. A run going in `cwd` on the task this line
     ends with is the line having run.
     """
     said = refusal(pane, text)
@@ -1019,14 +990,21 @@ def hmz_timeline(path: str | Path | None, limit: int = 60,
 
     `since_ms` (see cleared_at_ms) drops what a /clear took off hmz's screen."""
     events: list[dict] = []
+    # A typed line the run took is already here, in the line it began on —
+    # `$<flow> <task>`, so a line typed without its `$<flow>` is that line's task.
+    # Only the whole task: a short answer to the run's question ("A") is no copy of
+    # a task that mentions it ("Which one, A or B?").
+    shown: set[str] = set()
     run = _events(Path(path)) if path else []
     for e in run:
         kind, ts, extra = e.get("event"), e.get("at", ""), {}
         if _before(ts, since_ms):
             continue
         if kind == "began":
-            text = f"${e.get('flow', '')} {e.get('task', '')}".strip()
-            events.append(transcripts.event(ts, "user_text", cap_text(text, MESSAGE_CHARS),
+            task = str(e.get("task", ""))
+            text = f"${e.get('flow', '')} {task}"
+            shown |= {_squeeze(cap_text(t, MESSAGE_CHARS)) for t in (text, task)}
+            events.append(transcripts.event(ts, "user_text", cap_text(text.strip(), MESSAGE_CHARS),
                                             role="user"))
             continue
         if kind == "opened":
@@ -1042,20 +1020,14 @@ def hmz_timeline(path: str | Path | None, limit: int = 60,
             continue
         events.append(transcripts.event(ts, "assistant_text", text, role="assistant",
                                         extra=extra))
-    # A typed line the run took is already here, in the line it began on —
-    # `$<flow> <task>`, so a line typed without its `$<flow>` is that line's task.
-    # Only the whole task: a short answer to the run's question ("A") is no copy of
-    # a task that mentions it ("Which one, A or B?").
-    shown = {_squeeze(cap_text(t, MESSAGE_CHARS)) for e in run
-             if e.get("event") == "began" and not _before(e.get("at", ""), since_ms)
-             for t in (f"${e.get('flow', '')} {e.get('task', '')}", str(e.get("task", "")))}
     for d in typed:
         line = _squeeze(cap_text(d["text"], MESSAGE_CHARS))
         if line and not _before(d["at"], since_ms) and line not in shown:
             events.append(transcripts.event(d["at"], "user_text",
                                             cap_text(d["text"], MESSAGE_CHARS), role="user"))
     if path:
-        events += [ev for ev in _said(Path(path), run, limit) if not _before(ev.get("ts") or "", since_ms)]
+        events += [ev for ev in _said(Path(path), run, limit)
+                   if not _before(ev.get("ts") or "", since_ms)]
     # Stable: at one instant the run's own lines come first, in their order.
     events.sort(key=lambda ev: transcripts._parse_ts(ev.get("ts") or ""))
     return events[-limit:]
