@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .transcripts import ASK_MARK as ASK_MARK, asked_in, memo_by_file, reversed_rows
+from .transcripts import _blocks, _content, asked_in, memo_by_file, reversed_rows
 
 IDLE_THRESHOLD = 300     # 5 min
 CLOSEABLE_THRESHOLD = 3600  # 1 hour
@@ -36,44 +36,31 @@ def _triage(triage: str, reason: str, suggestion: str = "") -> dict:
     return {"triage": triage, "triage_reason": reason, "triage_suggestion": suggestion}
 
 
+def _asking(asked: str) -> dict:
+    """Triage for a finished turn that put a question to the user."""
+    return {**_triage("completed", f"在问：{asked[:200]}", "在下面输入框回答"),
+            "awaiting_reply": True}
+
+
 @memo_by_file
 def _last_assistant_info(transcript_path: str) -> Optional[dict]:
-    """Extract stop_reason, the last tool called and the last thing said in the
-    last assistant turn.
+    """stop_reason, the last tool called, the last thing said and any question
+    marked in it, off the last assistant turn; None without a transcript.
 
-    Whether background work is in flight is NOT decided here. It used to be, two
-    ways, and both were guesses: any `queue-operation` row after the last
-    end_turn counted as work in progress — including `remove`, the row that says
-    the queue drained — and failing that, a keyword regex over the assistant's
-    last message, so a session that merely mentioned "后台" read as busy. The
-    answer comes from unresolved tool calls instead (transcripts.
-    extract_background_tasks), which is where it was already computed."""
-    p = Path(transcript_path)
-    if not p.exists():
+    Whether background work is in flight is not decided here: neither a
+    `queue-operation` row (a `remove` says the queue drained) nor the words of
+    the message tell. transcripts.extract_background_tasks does."""
+    if not Path(transcript_path).exists():
         return None
-
-    # Find the last assistant message for stop_reason etc.
-    stop_reason = ""
-    last_text = ""
-    last_tool = ""
-    for d in reversed_rows(p):
-        if d.get("type") != "assistant":
-            continue
-        msg = d.get("message") or {}
-        content = msg.get("content") or []
-        stop_reason = msg.get("stop_reason", "")
-        if isinstance(content, list) and content:
-            if content[-1].get("type") == "tool_use":
-                last_tool = content[-1].get("name", "")
-            last_text = next((c["text"].strip() for c in reversed(content)
-                              if c.get("type") == "text" and c.get("text", "").strip()), "")
-        break
-
+    last = next((d for d in reversed_rows(transcript_path) if d.get("type") == "assistant"), {})
+    blocks = _blocks(_content(last))
+    said = next((t for c in reversed(blocks)
+                 if c.get("type") == "text" and (t := (c.get("text") or "").strip())), "")
     return {
-        "stop_reason": stop_reason,
-        "last_text": last_text[:200],
-        "last_tool": last_tool,
-        "asked": asked_in(last_text),
+        "stop_reason": (last.get("message") or {}).get("stop_reason", ""),
+        "last_text": said[:200],
+        "last_tool": blocks[-1].get("name", "") if blocks and blocks[-1].get("type") == "tool_use" else "",
+        "asked": asked_in(said),
     }
 
 
@@ -89,10 +76,9 @@ def classify(window_dict: dict) -> dict:
     if status == "waiting":
         return _triage("waiting_perm", window_dict.get("waiting_for") or "等待授权", "去终端批准")
 
-    # Ahead of the busy shortcut, because that is what hid this: a session
-    # holding a finished task's undelivered notification keeps reporting itself
-    # busy, so the card read "working, nothing to do" for as long as it sat
-    # there. Work that is done and unread needs a person, not patience.
+    # Ahead of the busy shortcut: a session holding a finished task's undelivered
+    # notification keeps reporting itself busy, and work that is done and unread
+    # needs a person, not patience.
     stuck = [t for t in (window_dict.get("background_tasks") or [])
              if t.get("state") == "undelivered"
              and time.time() - (t.get("ts") or 0) >= DELIVERY_GRACE]
@@ -123,8 +109,7 @@ def classify(window_dict: dict) -> dict:
     stop = info["stop_reason"]
 
     if stop == "end_turn" and info["asked"]:
-        return {**_triage("completed", f"在问：{info['asked'][:200]}", "在下面输入框回答"),
-                "awaiting_reply": True}
+        return _asking(info["asked"])
 
     if stop == "end_turn":
         summary = info["last_text"].split("\n")[0][:80]
@@ -152,8 +137,7 @@ def classify_idle(status: str, idle: int, task: str) -> dict:
     if status == "busy":
         return _triage("working", "正在工作")
     if asked := asked_in(task):
-        return {**_triage("completed", f"在问：{asked[:200]}", "在下面输入框回答"),
-                "awaiting_reply": True}
+        return _asking(asked)
     tail = f"。{task}" if task else ""
     if idle >= CLOSEABLE_THRESHOLD:
         return _triage("closeable", f"空闲 {IDLE}{tail}", "可以关闭")

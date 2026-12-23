@@ -32,6 +32,12 @@ NOTIFICATION = (
 )
 
 
+def _queued(prompt) -> dict:
+    """The row a prompt taken off Claude's own queue leaves."""
+    return {"type": "attachment", "timestamp": "2026-08-10T21:26:21Z",
+            "attachment": {"type": "queued_command", "prompt": prompt}}
+
+
 def _last_prompt(events) -> str:
     """What the panel shows: newest user row nobody flagged as injected."""
     for ev in reversed(events):
@@ -120,12 +126,8 @@ class QueuedNotificationTests(unittest.TestCase):
     there about four to one. The attachment carries no marker — the envelope in
     the text is all there is to go on."""
 
-    def _queued(self, text):
-        return {"type": "attachment", "timestamp": "2026-08-10T21:26:21Z",
-                "attachment": {"type": "queued_command", "prompt": text}}
-
     def test_a_queued_notification_is_flagged(self):
-        evs = transcripts.timeline(write_jsonl([user_row("更新文档"), self._queued(NOTIFICATION)]))
+        evs = transcripts.timeline(write_jsonl([user_row("更新文档"), _queued(NOTIFICATION)]))
         self.assertTrue(evs[-1]["extra"]["meta"])
         self.assertTrue(evs[-1]["extra"]["queued"])
         self.assertEqual(_last_prompt(evs), "更新文档")
@@ -133,7 +135,7 @@ class QueuedNotificationTests(unittest.TestCase):
     def test_a_queued_prompt_is_still_a_prompt(self):
         # The whole point of the queued row: a prompt typed while the session was
         # busy is the one thing the timeline used to lose.
-        evs = transcripts.timeline(write_jsonl([self._queued("也落进 todo.md")]))
+        evs = transcripts.timeline(write_jsonl([_queued("也落进 todo.md")]))
         self.assertEqual(_last_prompt(evs), "也落进 todo.md")
         self.assertNotIn("meta", evs[-1]["extra"])
 
@@ -266,13 +268,10 @@ class QueuedPromptShapeTests(unittest.TestCase):
         # A prompt with pasted images is logged as content blocks, not a string.
         # `.strip()` on that raised, and the AttributeError took timeline() down
         # for the whole session — a card ever sent a screenshot showed nothing.
-        evs = transcripts.timeline(write_jsonl([{
-            "type": "attachment", "timestamp": "2026-08-10T21:26:21Z",
-            "attachment": {"type": "queued_command", "prompt": [
-                {"type": "text", "text": "你可以看下[Image #6]"},
-                {"type": "image", "source": {"type": "base64", "data": "iVBORw0K"}},
-            ]},
-        }]))
+        evs = transcripts.timeline(write_jsonl([_queued([
+            {"type": "text", "text": "你可以看下[Image #6]"},
+            {"type": "image", "source": {"type": "base64", "data": "iVBORw0K"}},
+        ])]))
         self.assertEqual(_last_prompt(evs), "你可以看下[Image #6]")
         self.assertNotIn("iVBORw0K", evs[0]["text"])
 

@@ -288,10 +288,10 @@ class SessionLoopTests(unittest.TestCase):
         # never scheduled at all — hence no cadence to claim.
         lp = transcripts.session_loop(write_jsonl([
             user_row("<command-name>/loop</command-name>"
-                     "<command-args>check the deploy</command-args>",
+                     "<command-args>5m check the deploy</command-args>",
                      "2026-08-22T08:59:34Z", blocks=True),
         ]))
-        self.assertEqual(lp["text"], "check the deploy")
+        self.assertEqual(lp["text"], "5m check the deploy")
         self.assertEqual(lp["source"], "prompt")
         self.assertIsNone(lp["cadence"])
 
@@ -315,14 +315,6 @@ class SessionLoopTests(unittest.TestCase):
         ]))
         self.assertEqual(lp["text"], "5m check the deploy")
         self.assertEqual(lp["source"], "prompt")
-
-    def test_a_slash_command_envelope_is_unwrapped(self):
-        lp = transcripts.session_loop(write_jsonl([
-            user_row("<command-name>/loop</command-name>"
-                     "<command-args>5m run the tests</command-args>",
-                     "2026-08-22T08:59:34Z", blocks=True),
-        ]))
-        self.assertEqual(lp["text"], "5m run the tests")
 
     def test_an_injected_skill_body_is_not_a_loop(self):
         # /loop's own SKILL.md opens with "# /loop — schedule a recurring …" and

@@ -21,7 +21,7 @@ EXTRACTORS = [
     (transcripts.session_goal, transcripts._SessionGoal),
     (transcripts._consumed_prompts, transcripts._ConsumedPrompts),
     (transcripts.session_activity, transcripts._SessionActivity),
-    (transcripts._background_ledger, transcripts._BackgroundTasks),
+    (transcripts._background_ledger, transcripts._Ledger),
     (transcripts.extract_plan_history, transcripts._PlanHistory),
 ]
 

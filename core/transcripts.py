@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from collections import Counter, OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import islice
 from pathlib import Path
@@ -27,9 +27,7 @@ from .textcap import (
 
 _CMD_NAME_RE = re.compile(r"<command-name>\s*(.*?)\s*</command-name>", re.DOTALL)
 _CMD_ARGS_RE = re.compile(r"<command-args>\s*(.*?)\s*</command-args>", re.DOTALL)
-# Claude appends this to a recap for the first while, as a TUI affordance. The
-# board has no /config, so on a card it's just a line of noise repeated on every
-# recap.
+# Claude appends this to a recap for the first while. The board has no /config.
 _RECAP_HINT_RE = re.compile(r"\s*\(\s*disable recaps in /config\s*\)\s*$")
 
 
@@ -44,8 +42,7 @@ def _recap_text(d: dict) -> str:
 # own output echoed into the turn.
 _INJECTED_ENVELOPES = ("<task-notification>", "<local-command-stdout>")
 # A paste is logged wrapped in `<pasted_content id="c5b9">…</pasted_content id="c5b9">`.
-# The id is a per-paste random tag the person never sees in the composer, so it
-# has no business on the board row or in a copy of it.
+# The id is a per-paste random tag the person never sees in the composer.
 _PASTE_TAG_RE = re.compile(r'</?pasted_content\b[^>]*>\n?')
 _TN_STATUS_RE = re.compile(r"<status>\s*(.*?)\s*</status>", re.DOTALL)
 _TN_SUMMARY_RE = re.compile(r"<summary>\s*(.*?)\s*</summary>", re.DOTALL)
@@ -75,6 +72,11 @@ def is_injected_user_row(d: dict) -> bool:
     return isinstance(origin, dict) and origin.get("kind") == "task-notification"
 
 
+def _is_task_notification(text: str) -> bool:
+    """True when a text is a background task reporting back."""
+    return text.lstrip().startswith("<task-notification>")
+
+
 def is_injected_text(text: str) -> bool:
     """True when a user row opens with an envelope no person types."""
     return text.lstrip().startswith(_INJECTED_ENVELOPES)
@@ -85,24 +87,20 @@ def _clean_task_notification(text: str) -> str:
 
     The harness wraps five XML fields, and the two that say anything — status and
     summary — are the last two: the task id, the tool-use id and the output path
-    ahead of them are addressed to the model. Injected rows are capped short, so
-    left whole the row spends its whole budget on those ids and cuts off right
-    before the summary.
+    ahead of them are addressed to the model, and would use up an injected row's
+    short cap.
     """
-    if not is_injected_text(text) or "<task-notification>" not in text:
+    if not _is_task_notification(text):
         return text
     status = _TN_STATUS_RE.search(text)
     summary = _TN_SUMMARY_RE.search(text)
-    event = _TN_EVENT_RE.search(text)
-    if not status and not summary and not event:
+    fired = _TN_EVENT_RE.search(text)
+    if not status and not summary and not fired:
         return text
     head = f"后台任务 {status.group(1)}" if status else "后台任务"
-    body = summary.group(1) if summary else ""
-    if event:
-        # A Monitor's summary is the standing description of what it watches —
-        # byte-identical on every firing. What actually changed is in `<event>`,
-        # so dropping it left a column of rows that all read the same.
-        body = f"{body} — {event.group(1)}" if body else event.group(1)
+    # A Monitor's summary is the standing description of what it watches, the
+    # same on every firing; what changed is in `<event>`.
+    body = " — ".join(m.group(1) for m in (summary, fired) if m and m.group(1))
     return f"{head}：{body}" if body else head
 
 
@@ -125,10 +123,9 @@ def _clean_command_text(text: str) -> str:
 def _strip_paste_envelope(text: str) -> str:
     """The text of a paste without the `<pasted_content id=…>` tags around it.
 
-    Both tags carry the same id, and the closing one repeats it, so a plain
-    `</pasted_content>` match would leave half of them behind. Each tag sits on
-    a line of its own, so the line break after it goes with it — otherwise a
-    paste in the middle of typed text keeps a blank line where each tag was.
+    Both tags carry the same id. Each sits on a line of its own, so the line
+    break after it goes with it — otherwise a paste in the middle of typed text
+    keeps a blank line where each tag was.
     """
     if "<pasted_content" not in text:
         return text
@@ -140,20 +137,11 @@ def clean_user_text(text: str) -> str:
     return _strip_paste_envelope(_clean_task_notification(_clean_command_text(text)))
 
 
-@dataclass
-class TurnEvent:
-    ts: str
-    kind: str            # user_text | assistant_text | tool_use | tool_result | …
-    text: str            # ≤ 4 KB excerpt
-    tool: Optional[str]  # name of tool when kind == tool_use
-    role: str            # user | assistant | system
-    extra: dict          # small structured payload (e.g. tool input keys)
-
-
 def event(ts: str, kind: str, text: str = "", *, role: str,
           tool: Optional[str] = None, extra: Optional[dict] = None) -> dict:
-    """A timeline event as the page reads one — a TurnEvent's fields, as a dict —
-    for the sources that build their own (Codex, hmz, OpenCode, /btw)."""
+    """A timeline event as the page reads one, whichever CLI it came from. `kind`
+    is user_text, assistant_text, tool_use, tool_result, …; `role` user,
+    assistant or system; `text` is capped by the caller (textcap)."""
     return {"ts": ts, "kind": kind, "text": text, "tool": tool, "role": role,
             "extra": {} if extra is None else extra}
 
@@ -211,7 +199,7 @@ _MEMO_SIZE = 256
 _memo_lock = threading.Lock()
 
 
-def memo_by_file(fn):
+def memo_by_file(fn, size: int = _MEMO_SIZE):
     """Memoize `fn(path, *args)` on the file's (mtime_ns, size) — and on the
     other arguments, which must be hashable.
 
@@ -222,7 +210,7 @@ def memo_by_file(fn):
     which also keeps up with a file that is still growing.
 
     One entry per path and arguments (a new stamp replaces the old one), least
-    recently used dropped past _MEMO_SIZE. The result is shared by every caller
+    recently used dropped past `size`. The result is shared by every caller
     that gets it, so treat it as read-only.
     """
     cache: OrderedDict[tuple, tuple[tuple[int, int], object]] = OrderedDict()
@@ -246,7 +234,7 @@ def memo_by_file(fn):
         with _memo_lock:
             cache[key] = (stamp, value)
             cache.move_to_end(key)
-            if len(cache) > _MEMO_SIZE:
+            if len(cache) > size:
                 cache.popitem(last=False)
         return value
 
@@ -255,9 +243,6 @@ def memo_by_file(fn):
 
 def _parse_rows(lines: Iterable[str]) -> Iterator[dict]:
     for line in lines:
-        line = line.strip()
-        if not line:
-            continue
         try:
             yield json.loads(line)
         except Exception:
@@ -309,9 +294,6 @@ class _Fold:
             if not line.endswith(b"\n"):
                 break  # a row still being written: the next call reads it whole
             offset += len(line)
-            line = line.strip()
-            if not line:
-                continue
             try:
                 d = json.loads(line)
             except Exception:
@@ -433,15 +415,30 @@ def reversed_rows(path: str | Path) -> Iterator[dict]:
     return _parse_rows(reversed_raw_lines(path))
 
 
+def _content(d: dict):
+    """A row's message content, in whichever shape the CLI logged it."""
+    return (d.get("message") or {}).get("content")
+
+
+def _blocks(content) -> list[dict]:
+    """Message content as its blocks: a prompt is logged as a plain string, or as
+    a list of blocks once it carries an image, and on some CLI versions always."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content else []
+    return [c for c in content if isinstance(c, dict)] if isinstance(content, list) else []
+
+
+def _content_text(content, sep: str = "") -> str:
+    """The text of message content; image bytes have no place on a timeline."""
+    return sep.join(c.get("text") or "" for c in _blocks(content) if c.get("type") == "text")
+
+
 def _tool_uses(d: dict) -> Iterator[tuple[str, dict, dict]]:
     """Each tool call an assistant row makes, as (name, input, block)."""
     if d.get("type") != "assistant":
         return
-    content = (d.get("message") or {}).get("content")
-    if not isinstance(content, list):
-        return
-    for c in content:
-        if isinstance(c, dict) and c.get("type") == "tool_use":
+    for c in _blocks(_content(d)):
+        if c.get("type") == "tool_use":
             yield c.get("name", ""), c.get("input") or {}, c
 
 
@@ -453,218 +450,156 @@ def _memory_name(file_path: str) -> Optional[str]:
     return file_path.rsplit("/", 1)[-1].replace(".md", "")
 
 
-def _flatten_assistant(msg: dict, ts: str) -> list[TurnEvent]:
-    out: list[TurnEvent] = []
-    content = msg.get("content") or []
-    if isinstance(content, str):
-        out.append(TurnEvent(ts, "assistant_text", cap_text(content, MESSAGE_CHARS), None, "assistant", {}))
-        return out
-    if not isinstance(content, list):
-        return out
-    for c in content:
-        ct = c.get("type")
-        if ct == "text":
-            out.append(TurnEvent(ts, "assistant_text", cap_text(c.get("text"), MESSAGE_CHARS), None, "assistant", {}))
-        elif ct == "tool_use":
-            inp = c.get("input") or {}
-            tool_name = c.get("name", "")
-            file_path = str(inp.get("file_path", ""))
-
-            if tool_name == "Skill":
-                skill_name = inp.get("skill", "")
-                out.append(TurnEvent(
-                    ts, "skill_invoke", "", skill_name, "assistant",
-                    {"args": cap_text(inp.get("args"), TOOL_ARG_CHARS)},
-                ))
-            elif (tool_name in ("Read", "Write", "Edit")
-                  and (mem_name := _memory_name(file_path)) is not None):
-                kind = "memory_write" if tool_name in ("Write", "Edit") else "memory_read"
-                out.append(TurnEvent(
-                    ts, kind, "", mem_name, "assistant",
-                    {"operation": tool_name.lower(), "path": file_path},
-                ))
-            elif tool_name == "Edit":
-                # The generic branch below caps each arg on its own, and an
-                # Edit's two strings start out identical — all 200 chars go to
-                # the shared prefix and the row shows everything except the
-                # edit. Send the diff of the two instead of the two.
-                extra = {
-                    "file_path": file_path,
-                    "diff": edit_diff(inp.get("old_string"), inp.get("new_string")),
-                }
-                if inp.get("replace_all"):
-                    extra["replace_all"] = True
-                out.append(TurnEvent(ts, "tool_use", "", tool_name, "assistant", extra))
-            elif tool_name == "AskUserQuestion":
-                # `questions` is a list, so the generic branch below would collapse
-                # it to `<list>` and drop every option. Expand it into a structured
-                # payload (+ readable text fallback) so the transcript shows the
-                # full question and each option's label/description.
-                q_payload: list[dict] = []
-                text_lines: list[str] = []
-                raw_qs = inp.get("questions")
-                for q in (raw_qs or []):
-                    if not isinstance(q, dict):
-                        continue
-                    opts = []
-                    for o in (q.get("options") or []):
-                        if isinstance(o, dict):
-                            opts.append({
-                                "label": str(o.get("label", ""))[:200],
-                                "desc": str(o.get("description", ""))[:400],
-                            })
-                    qtext = cap_text(str(q.get("question", "")), MESSAGE_CHARS)
-                    q_payload.append({
-                        "q": qtext,
-                        "header": str(q.get("header", ""))[:60],
-                        "multi": bool(q.get("multiSelect", False)),
-                        "options": opts,
-                    })
-                    text_lines.append(qtext)
-                    for o in opts:
-                        text_lines.append(
-                            f"  • {o['label']}" + (f" — {o['desc']}" if o["desc"] else "")
-                        )
-                out.append(TurnEvent(
-                    ts, "ask_question", cap_text("\n".join(text_lines), MESSAGE_CHARS), tool_name,
-                    "assistant", {"questions": q_payload},
-                ))
-            else:
-                preview: dict = {}
-                for k, v in inp.items():
-                    if isinstance(v, str):
-                        preview[k] = cap_text(v, TOOL_ARG_CHARS)
-                    elif isinstance(v, (int, float, bool)) or v is None:
-                        preview[k] = v
-                    else:
-                        preview[k] = f"<{type(v).__name__}>"
-                    if len(preview) >= 6:
-                        break
-                out.append(TurnEvent(ts, "tool_use", "", tool_name, "assistant", preview))
+def _flatten_assistant(d: dict) -> list[dict]:
+    ts = d.get("timestamp") or ""
+    out: list[dict] = []
+    for c in _blocks(_content(d)):
+        if c.get("type") == "text":
+            out.append(event(ts, "assistant_text", cap_text(c.get("text"), MESSAGE_CHARS),
+                             role="assistant"))
+        elif c.get("type") == "tool_use":
+            out.append(_tool_event(ts, c.get("name", ""), c.get("input") or {}))
     return out
 
 
-def _user_text_event(ts: str, raw: str, meta: bool, **extra) -> TurnEvent:
-    """A user-turn text as its timeline row.
+def _tool_event(ts: str, name: str, inp: dict) -> dict:
+    """A tool call as its timeline row."""
+    file_path = str(inp.get("file_path", ""))
+    if name == "Skill":
+        return event(ts, "skill_invoke", role="assistant", tool=inp.get("skill", ""),
+                     extra={"args": cap_text(inp.get("args"), TOOL_ARG_CHARS)})
+    if name in ("Read", "Write", "Edit") and (memory := _memory_name(file_path)) is not None:
+        return event(ts, "memory_read" if name == "Read" else "memory_write",
+                     role="assistant", tool=memory,
+                     extra={"operation": name.lower(), "path": file_path})
+    if name == "Edit":
+        # An Edit's two strings start out identical, so capping each on its own
+        # as below would spend both caps on the shared prefix and show everything
+        # except the edit. Send the diff of the two instead of the two.
+        extra = {
+            "file_path": file_path,
+            "diff": edit_diff(inp.get("old_string"), inp.get("new_string")),
+        }
+        if inp.get("replace_all"):
+            extra["replace_all"] = True
+        return event(ts, "tool_use", role="assistant", tool=name, extra=extra)
+    if name == "AskUserQuestion":
+        return _question_event(ts, name, inp)
+    preview: dict = {}
+    for k, v in islice(inp.items(), 6):
+        if isinstance(v, str):
+            preview[k] = cap_text(v, TOOL_ARG_CHARS)
+        elif isinstance(v, (int, float, bool)) or v is None:
+            preview[k] = v
+        else:
+            preview[k] = f"<{type(v).__name__}>"
+    return event(ts, "tool_use", role="assistant", tool=name, extra=preview)
+
+
+def _question_event(ts: str, name: str, inp: dict) -> dict:
+    """An AskUserQuestion call with its questions and every option's label and
+    description, structured for the page and as readable text."""
+    questions: list[dict] = []
+    lines: list[str] = []
+    for q in inp.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        opts = [{"label": str(o.get("label", ""))[:200], "desc": str(o.get("description", ""))[:400]}
+                for o in q.get("options") or [] if isinstance(o, dict)]
+        qtext = cap_text(str(q.get("question", "")), MESSAGE_CHARS)
+        questions.append({
+            "q": qtext,
+            "header": str(q.get("header", ""))[:60],
+            "multi": bool(q.get("multiSelect", False)),
+            "options": opts,
+        })
+        lines.append(qtext)
+        lines.extend(f"  • {o['label']}" + (f" — {o['desc']}" if o["desc"] else "") for o in opts)
+    return event(ts, "ask_question", cap_text("\n".join(lines), MESSAGE_CHARS),
+                 role="assistant", tool=name, extra={"questions": questions})
+
+
+def _user_text_event(ts: str, raw: str, injected: bool = False, **extra) -> dict:
+    """A user-turn text as its timeline row; `injected` when the row it came on
+    is marked as the harness's (is_injected_user_row).
 
     A prompt someone typed is the point of the timeline, so it gets the
     generous cap. Anything the harness wrote in the user's turn — a skill body, a
     command caveat, a background task reporting back — is worth a trace, not a
     wall, and is flagged `meta` so the board can tell the two apart.
     """
+    meta = injected or is_injected_text(raw)
     if meta:
         extra["meta"] = True
-    if raw.lstrip().startswith("<task-notification>"):
+    if _is_task_notification(raw):
         extra["prompt_source"] = "system"
-    return TurnEvent(
-        ts, "user_text",
-        cap_text(clean_user_text(raw), META_CHARS if meta else MESSAGE_CHARS),
-        None, "user", extra,
-    )
+    return event(ts, "user_text",
+                 cap_text(clean_user_text(raw), META_CHARS if meta else MESSAGE_CHARS),
+                 role="user", extra=extra)
 
 
-def _flatten_user(msg: dict, ts: str, is_meta: bool = False,
-                  prompt_source: str = "") -> list[TurnEvent]:
-    out: list[TurnEvent] = []
-    content = msg.get("content") or []
-
-    def user_row(raw: str) -> TurnEvent:
-        extra = {"prompt_source": prompt_source} if prompt_source else {}
-        return _user_text_event(ts, raw, is_meta or is_injected_text(raw), **extra)
-
-    if isinstance(content, str):
-        out.append(user_row(content))
-        return out
-    if not isinstance(content, list):
-        return out
-    for c in content:
-        ct = c.get("type")
-        if ct == "text":
-            out.append(user_row(c.get("text") or ""))
-        elif ct == "tool_result":
-            content_val = c.get("content")
-            if isinstance(content_val, list):
-                text_parts = [x.get("text", "") for x in content_val if isinstance(x, dict)]
-                full = " ".join(text_parts)
-            else:
-                full = str(content_val)
+def _flatten_user(d: dict) -> list[dict]:
+    ts = d.get("timestamp") or ""
+    # The markers sit on the envelope, not on `message`.
+    injected = is_injected_user_row(d)
+    source = {"prompt_source": d["promptSource"]} if d.get("promptSource") else {}
+    out: list[dict] = []
+    for c in _blocks(_content(d)):
+        if c.get("type") == "text":
+            out.append(_user_text_event(ts, c.get("text") or "", injected, **source))
+        elif c.get("type") == "tool_result":
+            result = c.get("content")
+            full = (" ".join(x.get("text", "") for x in result if isinstance(x, dict))
+                    if isinstance(result, list) else str(result))
             # Sensitive: don't dump full stdout — keep tool output at the short
             # TOOL_RESULT_CHARS cap. The exception is the AskUserQuestion answer
             # echo, which is just the user's own selection (question + chosen
             # option), not tool output, and is worth seeing whole.
             limit = (MESSAGE_CHARS if full.startswith("Your questions have been answered")
                      else TOOL_RESULT_CHARS)
-            out.append(TurnEvent(ts, "tool_result", cap_text(full, limit), None, "user", {}))
+            out.append(event(ts, "tool_result", cap_text(full, limit), role="user"))
     return out
 
 
-def _queued_prompt_text(value) -> str:
-    """A queued prompt (or a user row's content) as text, whatever shape the CLI
-    logged it in.
-
-    Usually a plain string. A prompt with pasted images is logged as content
-    blocks instead, and this used to go straight to `.strip()` — one
-    AttributeError that took `timeline()` down for the whole session, so any card
-    ever sent a screenshot showed an empty transcript. Keep the text blocks; the
-    image bytes have no place on a row capped at a couple hundred chars.
-    """
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return "".join(b.get("text") or "" for b in value
-                       if isinstance(b, dict) and b.get("type") == "text")
-    return ""
-
-
-def _flatten_queued_prompt(d: dict) -> list[TurnEvent]:
+def _flatten_queued_prompt(d: dict) -> list[dict]:
     """A prompt typed while the session was busy, as the user row it never got.
 
     A queued prompt reaches Claude one of two ways. If the queue drains at the
     end of a turn, Claude logs an ordinary `user` row and the timeline already
     has it. If Claude pulls it off *mid*-turn instead, the only trace is this
     `queued_command` attachment (plus `queue-operation` bookkeeping): no user row
-    is ever written, so the prompt was missing from the board while the answer to
-    it stayed — which reads as "I said something and the timeline lost it".
+    is ever written.
 
     The row lands where Claude read the prompt, but `ts` is when it was typed, so
     a prompt that waited out a long tool call shows a time earlier than the row
     above it. `extra.queued` lets the client say why instead of looking like a
     clock that ran backwards.
 
-    Claude queues its own background-task notifications the same way, and they
-    outnumber typed prompts here about four to one. Nothing on the attachment
-    says which is which, so the envelope in the text is what marks them.
+    Claude queues its own background-task notifications the same way. Nothing on
+    the attachment says which is which, so the envelope in the text is what marks
+    them.
     """
     a = d.get("attachment") or {}
-    if a.get("type") != "queued_command":
+    text = _content_text(a.get("prompt"))
+    if a.get("type") != "queued_command" or not text.strip():
         return []
-    text = _queued_prompt_text(a.get("prompt"))
-    if not text.strip():
-        return []
-    return [_user_text_event(d.get("timestamp") or a.get("timestamp") or "", text,
-                             is_injected_text(text), queued=True)]
+    return [_user_text_event(d.get("timestamp") or a.get("timestamp") or "", text, queued=True)]
 
 
-def _flatten_recap(d: dict) -> list[TurnEvent]:
+def _flatten_recap(d: dict) -> list[dict]:
     """The recap Claude writes when you've been away, as a timeline row.
 
     Claude logs it as `system`/`away_summary`: two or three sentences of where
-    the session got to and what it needs next. The board is read by someone who
-    was away by definition, and that summary is the single most useful row in the
-    transcript for them — and every other `system` row makes no timeline row,
-    so left with the rest it would be the one thing the timeline dropped.
+    the session got to and what it needs next — for a board read by someone who
+    was away by definition, the most useful row in the transcript.
 
     Its own `kind`, not `assistant_text`: nobody asked for it, it isn't part of
     the turn it sits in, and the client styles it as the standing "where we are"
     rather than as another reply.
     """
     text = _recap_text(d)
-    if not text:
-        return []
-    return [TurnEvent(
-        d.get("timestamp", ""), "recap", cap_text(text, MESSAGE_CHARS),
-        None, "system", {},
-    )]
+    return [event(d.get("timestamp", ""), "recap", cap_text(text, MESSAGE_CHARS),
+                  role="system")] if text else []
 
 
 # "Goal: ship X", "Goal is shipping X", "目标：交付 X". Claude labels the goal
@@ -686,10 +621,9 @@ def _first_sentence(text: str) -> str:
     return (text[:m.start()] if m else text).strip()
 
 
-# A prompt opened with "goal …" — the way this fleet actually sets one, and the
-# only goal a session running CLI ≥ 2.1.221 has, since that build stopped writing
-# recaps. `_clean_command_text` has already unwrapped a real `/goal` by the time
-# this sees it, so both spellings land here.
+# A prompt opened with "goal …": the only goal a session on CLI ≥ 2.1.221 has,
+# since that build stopped writing recaps. `_clean_command_text` has already
+# unwrapped a real `/goal` by the time this sees it, so both spellings land here.
 _PROMPT_GOAL_RE = re.compile(r"^\s*goal\b[:：]?\s+(.+)$", re.IGNORECASE | re.DOTALL)
 
 
@@ -702,14 +636,7 @@ class _SessionGoal:
         standing objective, and repeats it as the work moves. Taken from the
         newest *labelled* recap rather than simply the newest one, since a later
         recap can drop the label while the goal still stands.
-      - `prompt`: a prompt the user opened with "goal …". Recaps are the better
-        source when they exist — Claude keeps them current — but they stopped
-        being written after CLI 2.1.220, so on a session running today this is
-        all there is.
-
-    Either way the point is to outlive the timeline. A goal is stated once and
-    then buried under a few hundred tool rows, which is exactly when someone
-    opens the board to ask what a session is even doing.
+      - `prompt`: a prompt the user opened with "goal …" (see _PROMPT_GOAL_RE).
     """
 
     def __init__(self) -> None:
@@ -737,11 +664,11 @@ class _SessionGoal:
         if t not in ("user", "attachment"):
             return
         for ev in _normalize(d):
-            if ev.kind != "user_text" or ev.extra.get("meta"):
+            if ev["kind"] != "user_text" or ev["extra"].get("meta"):
                 continue
-            m = _PROMPT_GOAL_RE.match(ev.text)
+            m = _PROMPT_GOAL_RE.match(ev["text"])
             if m:
-                self._offer(m.group(1), ev.ts, "prompt")
+                self._offer(m.group(1), ev["ts"], "prompt")
 
     def result(self) -> Optional[dict]:
         return self.goal
@@ -843,11 +770,8 @@ def _loop_task_text(prompt: str) -> str:
 class _SessionLoop:
     """The prompt this session keeps re-running, as {text, ts, source, cadence}.
 
-    Like a goal, a loop is set once and then buried — except it goes on acting on
-    the session long after the row that started it scrolled away, which is what
-    makes an unpinned one confusing: turns keep arriving that nobody just asked
-    for. Three sources, last one in the file wins, since the file is in the order
-    the loop was actually set up:
+    Three sources, last one in the file wins, since the file is in the order the
+    loop was actually set up:
 
       - `cron`: a recurring `CronCreate`, the fixed-interval mode. The best
         source there is — the schedule and the prompt are the ones registered,
@@ -857,12 +781,10 @@ class _SessionLoop:
         so the stamp tracks the most recent arming rather than the first.
       - `prompt`: a `/loop` invocation, typed or made through the Skill tool.
         Covers the gap between asking for a loop and the model scheduling one —
-        and the case where it never did, which is why this source carries no
-        cadence to claim.
+        and the case where it never did, so it carries no cadence.
 
-    A stopped loop returns None rather than a stale banner: `CronDelete` ends a
-    cron, `ScheduleWakeup(stop=True)` ends a self-paced one, and either way
-    there is nothing left to pin.
+    None once stopped: `CronDelete` ends a cron, `ScheduleWakeup(stop=True)` a
+    self-paced one.
     """
 
     def __init__(self) -> None:
@@ -897,7 +819,7 @@ class _SessionLoop:
         # only thing that distinguishes the command from a sentence about loops.
         if d.get("type") != "user" or is_injected_user_row(d):
             return
-        raw = _queued_prompt_text((d.get("message") or {}).get("content"))
+        raw = _content_text(_content(d))
         if _LOOP_CMD_RE.search(raw):
             args = _CMD_ARGS_RE.search(raw)
             self._offer(args.group(1) if args else "", d.get("timestamp", ""), "prompt", None)
@@ -909,7 +831,7 @@ class _SessionLoop:
 session_loop = fold_by_file(_SessionLoop)
 
 
-def _normalize(d: dict) -> list[TurnEvent]:
+def _normalize(d: dict) -> list[dict]:
     """One transcript row as its timeline events.
 
     Every other `system` row (turn_duration, stop_hook_summary, …) and every
@@ -918,14 +840,10 @@ def _normalize(d: dict) -> list[TurnEvent]:
     `limit` and pad its count of earlier events.
     """
     t = d.get("type")
-    msg = d.get("message") or {}
-    # `timestamp` lives on the outer envelope, not inside `message`.
-    ts = d.get("timestamp") or ""
     if t == "assistant":
-        return _flatten_assistant(msg, ts)
+        return _flatten_assistant(d)
     if t == "user":
-        # The markers sit on the envelope, not on `message`.
-        return _flatten_user(msg, ts, is_injected_user_row(d), d.get("promptSource", ""))
+        return _flatten_user(d)
     if t == "attachment":
         return _flatten_queued_prompt(d)
     if t == "system" and d.get("subtype") == "away_summary":
@@ -1003,7 +921,7 @@ def pretty_model(raw: str) -> str:
     return f"{family.capitalize()} {version}"
 
 
-def _model_change_events(raw: list[dict]) -> dict[int, TurnEvent]:
+def _model_change_events(raw: list[dict]) -> dict[int, dict]:
     """Model switches within `raw`, as {index of the row that first ran on the new
     model: event}.
 
@@ -1012,41 +930,33 @@ def _model_change_events(raw: list[dict]) -> dict[int, TurnEvent]:
     typing /model in the TUI shows up all the same. The first model seen isn't a
     change — `raw` is only a tail, so its earliest row has no predecessor.
     """
-    out: dict[int, TurnEvent] = {}
+    out: dict[int, dict] = {}
     prev = ""
     for i, d in enumerate(raw):
         model = _row_model(d)
         if not model:
             continue
         if prev and model != prev:
-            out[i] = TurnEvent(
-                d.get("timestamp", ""), "model", f"Model → {pretty_model(model)}",
-                None, "system", {"model": model},
-            )
+            out[i] = event(d.get("timestamp", ""), "model", f"Model → {pretty_model(model)}",
+                           role="system", extra={"model": model})
         prev = model
     return out
 
 
-def _pending_notice_events(raw: list[dict]) -> dict[int, TurnEvent]:
+def _pending_notice_events(raw: list[dict]) -> dict[int, dict]:
     """Notifications sitting in Claude's queue undelivered, as timeline rows.
 
     An idle session does not wake for a background task. The CLI writes a
     `queue-operation`/`enqueue` row the moment a Monitor fires and then leaves it
     there — nothing drains the queue until a turn starts, which in practice means
-    until someone types. A session left alone banks every event and delivers the
-    lot in one burst stamped with the *delivery* time: seen here, thirteen 15-min
-    Monitor events fired between 05:21 and 08:21, and all thirteen landed at
-    08:23:43, a quarter second after a typed "好了吗". Three hours of a card
-    showing nothing, then thirteen rows at once.
+    until someone types; then the lot lands in one burst stamped with the
+    *delivery* time. The enqueue row carries the whole notification and the real
+    firing time. These are the ones still waiting, placed where they fired; each
+    drops out again the moment it lands, so the timeline never shows one twice.
 
-    The enqueue row carries the whole notification and the real firing time, so
-    the news was on disk all along and only the delivery was late. These are the
-    ones still waiting, placed where they fired; each drops out again the moment
-    it lands, so the timeline never shows one twice.
-
-    Matching is by queue position, not by text. A `remove` row names what it
-    took, but the `dequeue` spelling a newer CLI writes carries no content at all
-    — and all thirteen were identical anyway. The queue is FIFO, so every enqueue
+    Matching is by queue position when a row doesn't name what it took: a
+    `remove` does, the `dequeue` a newer CLI writes carries no content at all,
+    and a Monitor's events can be identical. The queue is FIFO, so every enqueue
     is tracked, typed prompts included: skip those and the positions drift.
 
     Only what `raw` holds can be reconciled. An enqueue that fell off the head of
@@ -1078,20 +988,16 @@ def _pending_notice_events(raw: list[dict]) -> dict[int, TurnEvent]:
             # doing it twice would retire a notification still waiting.
             a = d.get("attachment") or {}
             if a.get("type") == "queued_command":
-                retire_exact(_queued_prompt_text(a.get("prompt")))
+                retire_exact(_content_text(a.get("prompt")))
         elif t == "user" and is_injected_user_row(d):
-            content = (d.get("message") or {}).get("content")
+            content = _content(d)
             if isinstance(content, str):
                 retire_exact(content)
 
-    out: dict[int, TurnEvent] = {}
-    for i, content in queued:
-        # A typed prompt waiting in the same queue is the dashboard's own
-        # "Queued" panel's business, and it already has one.
-        if not content.lstrip().startswith("<task-notification>"):
-            continue
-        out[i] = _user_text_event(raw[i].get("timestamp", ""), content, True, pending=True)
-    return out
+    # A typed prompt waiting in the same queue is the dashboard's own "Queued"
+    # panel's business, and it already has one.
+    return {i: _user_text_event(raw[i].get("timestamp", ""), content, pending=True)
+            for i, content in queued if _is_task_notification(content)}
 
 
 # An open card's timeline is asked for every 2.5 s, and a session that is not
@@ -1103,14 +1009,14 @@ def timeline(path: str | Path, limit: int = 50) -> list[dict]:
     raw = _tail_lines(Path(path), max(limit * 2, 100))
     switches = _model_change_events(raw)
     pending = _pending_notice_events(raw)
-    events: list[TurnEvent] = []
+    events: list[dict] = []
     for i, d in enumerate(raw):
         if i in switches:
             events.append(switches[i])
         if i in pending:
             events.append(pending[i])
         events.extend(_normalize(d))
-    return [e.__dict__ for e in events[-limit:]]
+    return events[-limit:]
 
 
 def _parse_ts(ts: str) -> float:
@@ -1163,8 +1069,8 @@ class _ConsumedPrompts:
         # which is still waiting in Claude's queue.
         elif t == "user":
             for ev in _normalize(d):
-                if ev.kind == "user_text" and ev.text.strip():
-                    self.out.append((_parse_ts(ev.ts), ev.text))
+                if ev["kind"] == "user_text" and ev["text"].strip():
+                    self.out.append((_parse_ts(ev["ts"]), ev["text"]))
 
     def result(self) -> list[tuple[float, str]]:
         return list(self.out)
@@ -1179,17 +1085,16 @@ def current_task_hint(path: str | Path) -> Optional[str]:
     # Walk back to the most informative event, however many rows came after it.
     for d in reversed_rows(path):
         for ev in reversed(_normalize(d)):
-            if ev.kind == "tool_use" and ev.tool:
-                key_args = ", ".join(f"{k}={v!r}" for k, v in list(ev.extra.items())[:2])
-                return f"{ev.tool}({key_args})" if key_args else ev.tool
-            if ev.kind == "assistant_text" and ev.text.strip():
-                first = ev.text.strip().splitlines()[0]
-                return first[:160]
+            text = ev["text"].strip()
+            if ev["kind"] == "tool_use" and ev["tool"]:
+                key_args = ", ".join(f"{k}={v!r}" for k, v in list(ev["extra"].items())[:2])
+                return f"{ev['tool']}({key_args})" if key_args else ev["tool"]
+            if ev["kind"] == "assistant_text" and text:
+                return text.splitlines()[0][:160]
             # Only what a person typed: a task notification or a skill body is
             # the harness talking, and reads as a session doing nothing at all.
-            if ev.kind == "user_text" and ev.text.strip() and not ev.extra.get("meta"):
-                first = ev.text.strip().splitlines()[0]
-                return f"↳ {first[:160]}"
+            if ev["kind"] == "user_text" and text and not ev["extra"].get("meta"):
+                return f"↳ {text.splitlines()[0][:160]}"
     return None
 
 
@@ -1215,17 +1120,29 @@ class ActivityTally:
         self.mem_ops: list[dict] = []
         self._seen: set[tuple[str, str]] = set()
 
-    def memory(self, name: str, op: str, kind: str = "", preview: Optional[str] = None) -> None:
-        """One `op` on memory `name`, counted as `kind` (read/write/edit; `op`
-        by default)."""
-        self.mem_counts[kind or op][name] += 1
+    def memory(self, name: str, op: str) -> Optional[dict]:
+        """One `op` on memory `name`. Returns its new memory_ops entry, or None
+        when that op on it is there already."""
+        self.mem_counts["edit" if op == "patch" else op][name] += 1
         if (name, op) in self._seen:
-            return
+            return None
         self._seen.add((name, op))
-        entry: dict = {"name": name, "operation": op}
-        if preview is not None:
-            entry["content_preview"] = preview
-        self.mem_ops.append(entry)
+        self.mem_ops.append({"name": name, "operation": op})
+        return self.mem_ops[-1]
+
+    def file(self, path: str, op: str) -> Optional[dict]:
+        """One `op` (read/write/edit, or OpenCode's patch) on the file at `path`,
+        which counts when that is a skill's or a memory — the index, MEMORY.md,
+        is none. Returns what memory() does."""
+        if m := _SKILL_PATH_RE.search(path):
+            (self.skill_reads if op == "read" else self.skill_writes)[m.group(1)] += 1
+        name = _memory_name(path)
+        return None if name in (None, "MEMORY") else self.memory(name, op)
+
+    def shell(self, cmd: str) -> None:
+        """A shell command, counted once for each skill it names."""
+        if "skills/" in cmd or "SKILL.md" in cmd:
+            self.bash_refs.update(set(_SKILL_PATH_RE.findall(cmd)) or ("_general",))
 
     def result(self, skills_used: Iterable[str]) -> dict:
         # Plain dicts: history.HistorySession holds these, and dataclasses.asdict
@@ -1262,12 +1179,7 @@ class _SessionActivity:
     def step(self, d: dict) -> None:
         sk = self.skill_calls.pop(d.get("sourceToolUseID") or "", None)
         if sk and d.get("isMeta"):
-            content = (d.get("message") or {}).get("content")
-            if isinstance(content, list):
-                content = "\n".join(c.get("text", "") for c in content
-                                    if isinstance(c, dict) and c.get("type") == "text")
-            if isinstance(content, str):
-                self.skill_contents.setdefault(sk, content)
+            self.skill_contents.setdefault(sk, _content_text(_content(d), "\n"))
         t = self.tally
         for name, inp, block in _tool_uses(d):
             if name == "Skill":
@@ -1276,28 +1188,16 @@ class _SessionActivity:
                     t.invokes[sk] += 1
                     if sk not in self.skill_contents:
                         self.skill_calls[block.get("id", "")] = sk
-
             elif name in ("Read", "Write", "Edit"):
-                fp = str(inp.get("file_path", ""))
-                m = _SKILL_PATH_RE.search(fp)
-                if m:
-                    (t.skill_reads if name == "Read" else t.skill_writes)[m.group(1)] += 1
-                mem_name = _memory_name(fp)
-                if mem_name is None or mem_name == "MEMORY":
-                    continue
-                preview = None
-                if name == "Write":
-                    preview = (inp.get("content") or "")[:300]
-                elif name == "Edit":
+                op = t.file(str(inp.get("file_path", "")), name.lower())
+                if op and name == "Write":
+                    op["content_preview"] = (inp.get("content") or "")[:300]
+                elif op and name == "Edit":
                     # Same reason as the timeline card: a raw before/after pair
                     # spends the preview on the prefix both sides share.
-                    preview = edit_diff(inp.get("old_string"), inp.get("new_string"), 300)
-                t.memory(mem_name, name.lower(), preview=preview)
-
+                    op["content_preview"] = edit_diff(inp.get("old_string"), inp.get("new_string"), 300)
             elif name == "Bash":
-                cmd = str(inp.get("command", ""))
-                if "skills/" in cmd or "SKILL.md" in cmd:
-                    t.bash_refs.update(set(_SKILL_PATH_RE.findall(cmd)) or ("_general",))
+                t.shell(str(inp.get("command", "")))
 
     def result(self) -> dict:
         return {**self.tally.result(self.tally.invokes),
@@ -1317,7 +1217,7 @@ _TN_TOOL_USE_RE = re.compile(r"<tool-use-id>\s*(.*?)\s*</tool-use-id>", re.DOTAL
 # The same <task-id>, named by the launch's own tool_result: "agentId: a2151…"
 # (Agent), "running in background with ID: bpyx…" (Bash), "Monitor started (task
 # bvtn…" (Monitor). It joins a notification that carries no <tool-use-id> back to
-# its launch; without it that launch read as running for good.
+# its launch.
 _LAUNCH_TASK_ID_RE = re.compile(r"(?:agentId:|with ID:|Monitor started \(task)\s*(\w+)")
 
 
@@ -1332,67 +1232,53 @@ def _async_launch_kind(name: str, inp: dict) -> str:
     return ""
 
 
-def _note_finished(notified: dict[str, dict], body: str, ts: str) -> Optional[str]:
-    """Enter a <task-notification> that reports its task over into `notified`,
-    first report per task wins; return its task id, or None if `body` is not one.
-
-    Over means any <status> but "running". Reading only "completed" left every
-    task that `failed` (a background command exiting non-zero), was `killed` or
-    `stopped` listed as running for the rest of the session — the card said
-    "working" long after the session went idle. What does not end a task is a
-    progress report: a Monitor event carries an <event> and no <status> at all.
-    """
-    hit = _TN_TASK_ID_RE.search(body)
-    status = _TN_STATUS_RE.search(body)
-    if not hit or not status or status.group(1) == "running":
-        return None
-    summary = _TN_SUMMARY_RE.search(body)
-    entry = notified.setdefault(
-        hit.group(1),
-        {"tool_use_id": "", "ts": _parse_ts(ts),
-         "summary": summary.group(1) if summary else ""},
-    )
-    tool_use = _TN_TOOL_USE_RE.search(body)
-    if tool_use and not entry["tool_use_id"]:
-        entry["tool_use_id"] = tool_use.group(1)
-    return hit.group(1)
-
-
-@dataclass(frozen=True)
+@dataclass
 class _Ledger:
-    """What one transcript says about its async work (see _BackgroundTasks)."""
-    launched: dict      # tool_use_id -> {type, description, command}
-    calls: frozenset    # every tool_use_id this session issued
-    task_ids: dict      # task_id -> tool_use_id of the launch that named it
-    notified: dict      # task_id -> {tool_use_id, summary, ts}
-    delivered: frozenset  # task_ids the session has taken
-    flushed: bool       # a `dequeue` came, which settles every notice before it
-
-
-class _BackgroundTasks:
-    """The async-work ledger of one transcript: what was launched, what reported
-    over, and which of those reports the session took.
+    """The async work of one transcript: what was launched, what reported over,
+    and which of those reports the session took.
 
     Not "a tool_use with no tool_result": every async launch gets its tool_result
     back *at launch* ("Async agent launched successfully", "Command running in
-    background"), so that test matched nothing on any transcript and this list
-    was always empty. What actually tracks the work is the notification ledger —
-    the task reports completion in a `queue-operation` row, and the session takes
-    delivery in a `remove` row or in a user row carrying the same <task-id>. A
-    notice delivered without queueing shows up only as that user row, or as a
-    `queued_command` attachment, so those count as the report too.
+    background"). What tracks the work is the notifications: the task reports
+    completion in a `queue-operation` row, and the session takes delivery in a
+    `remove` row or in a user row carrying the same <task-id>. A notice delivered
+    without queueing shows up only as that user row, or as a `queued_command`
+    attachment, so those count as the report too.
 
-    A ledger rather than the list, because the list can need several transcripts:
-    work launched before a /clear reports after it (see extract_background_tasks).
+    A ledger rather than the list of tasks, because the list can need several
+    transcripts: work launched before a /clear reports after it (see
+    extract_background_tasks).
     """
+    launched: dict[str, dict] = field(default_factory=dict)  # tool_use_id -> {type, description, command}
+    calls: set[str] = field(default_factory=set)             # every tool_use_id this session issued
+    task_ids: dict[str, str] = field(default_factory=dict)   # task_id -> tool_use_id of the launch that named it
+    notified: dict[str, dict] = field(default_factory=dict)  # task_id -> {tool_use_id, summary, ts}
+    delivered: set[str] = field(default_factory=set)         # task_ids the session has taken
+    flushed: bool = False  # a `dequeue` came, which settles every notice before it
 
-    def __init__(self) -> None:
-        self.launched: dict[str, dict] = {}
-        self.calls: set[str] = set()
-        self.task_ids: dict[str, str] = {}
-        self.notified: dict[str, dict] = {}
-        self.delivered: set[str] = set()
-        self.flushed = False
+    def _note_finished(self, body: str, ts: str) -> Optional[str]:
+        """Enter a <task-notification> that reports its task over, first report
+        per task wins; return its task id, or None if `body` is not one.
+
+        Over means any <status> but "running": a task can also have `failed` (a
+        background command exiting non-zero), been `killed` or `stopped`. A
+        progress report does not end a task: a Monitor event carries an <event>
+        and no <status> at all.
+        """
+        hit = _TN_TASK_ID_RE.search(body)
+        status = _TN_STATUS_RE.search(body)
+        if not hit or not status or status.group(1) == "running":
+            return None
+        summary = _TN_SUMMARY_RE.search(body)
+        entry = self.notified.setdefault(
+            hit.group(1),
+            {"tool_use_id": "", "ts": _parse_ts(ts),
+             "summary": summary.group(1) if summary else ""},
+        )
+        tool_use = _TN_TOOL_USE_RE.search(body)
+        if tool_use and not entry["tool_use_id"]:
+            entry["tool_use_id"] = tool_use.group(1)
+        return hit.group(1)
 
     def step(self, d: dict) -> None:
         t = d.get("type")
@@ -1415,28 +1301,22 @@ class _BackgroundTasks:
                 # quieter than a card that cries stall at every flush.
                 self.delivered.update(self.notified)
                 self.flushed = True
-                return
-            hit = _TN_TASK_ID_RE.search(body)
-            if not hit:
-                return
-            if op != "enqueue":
+            elif op == "enqueue":
+                self._note_finished(body, d.get("timestamp", ""))
+            elif hit := _TN_TASK_ID_RE.search(body):
                 self.delivered.add(hit.group(1))
-                return
-            _note_finished(self.notified, body, d.get("timestamp", ""))
         elif t == "user" and not d.get("isSidechain"):
             content = (d.get("message") or {}).get("content")
-            body = json.dumps(content, ensure_ascii=False)
-            hit = _TN_TASK_ID_RE.search(body)
+            hit = _TN_TASK_ID_RE.search(json.dumps(content, ensure_ascii=False))
             if hit:
                 self.delivered.add(hit.group(1))
             # A notice handed straight to an idle session never passes the queue,
             # so this row is the only trace that the task finished.
             if isinstance(content, str):
-                _note_finished(self.notified, content, d.get("timestamp", ""))
+                self._note_finished(content, d.get("timestamp", ""))
                 return
-            for c in content or ():
-                if (isinstance(c, dict) and c.get("type") == "tool_result"
-                        and c.get("tool_use_id") in self.launched):
+            for c in _blocks(content):
+                if c.get("type") == "tool_result" and c.get("tool_use_id") in self.launched:
                     named = _LAUNCH_TASK_ID_RE.search(
                         json.dumps(c.get("content"), ensure_ascii=False))
                     if named:
@@ -1447,54 +1327,49 @@ class _BackgroundTasks:
             a = d.get("attachment") or {}
             body = a.get("prompt")
             if a.get("type") == "queued_command" and isinstance(body, str):
-                task_id = _note_finished(self.notified, body, d.get("timestamp", ""))
+                task_id = self._note_finished(body, d.get("timestamp", ""))
                 if task_id:
                     self.delivered.add(task_id)
 
-    def result(self) -> _Ledger:
-        return _Ledger(dict(self.launched), frozenset(self.calls), dict(self.task_ids),
-                       {k: dict(v) for k, v in self.notified.items()},
-                       frozenset(self.delivered), self.flushed)
+    def add(self, later: "_Ledger") -> "_Ledger":
+        """Carry on into the transcript `later` was read from."""
+        if later.flushed:
+            self.delivered.update(self.notified)
+            self.flushed = True
+        self.launched.update(later.launched)
+        self.calls.update(later.calls)
+        self.task_ids.update(later.task_ids)
+        for task_id, n in later.notified.items():
+            entry = self.notified.setdefault(task_id, dict(n))
+            entry["tool_use_id"] = entry["tool_use_id"] or n["tool_use_id"]
+        self.delivered.update(later.delivered)
+        return self
+
+    def result(self) -> "_Ledger":
+        return _Ledger().add(self)
+
+    def outstanding(self) -> list[dict]:
+        """The work still out (see extract_background_tasks)."""
+        out: list[dict] = []
+        settled: set[str] = set()  # tool_use_ids whose work has reported over
+        for task_id, n in self.notified.items():
+            tool_use_id = n["tool_use_id"] or self.task_ids.get(task_id, "")
+            settled.add(tool_use_id)
+            # A background subagent's own task queues its notice in this transcript
+            # too, but under a call this session never made, and the subagent takes
+            # it at its next tool boundary — not when someone types here.
+            if task_id in self.delivered or (n["tool_use_id"] and n["tool_use_id"] not in self.calls):
+                continue
+            info = self.launched.get(tool_use_id) or {
+                "type": "task", "description": n["summary"][:200], "command": ""}
+            out.append({**info, "state": "undelivered", "ts": n["ts"]})
+        for tool_use_id, info in self.launched.items():
+            if tool_use_id not in settled:
+                out.append({**info, "state": "running", "ts": 0.0})
+        return out
 
 
-_background_ledger = fold_by_file(_BackgroundTasks)
-
-
-def _settle(ledgers: list[_Ledger]) -> list[dict]:
-    """The work `ledgers` leave out, read as one transcript in the order given."""
-    launched: dict[str, dict] = {}
-    calls: set[str] = set()
-    task_ids: dict[str, str] = {}
-    notified: dict[str, dict] = {}
-    delivered: set[str] = set()
-    for led in ledgers:
-        if led.flushed:
-            delivered.update(notified)
-        launched.update(led.launched)
-        calls.update(led.calls)
-        task_ids.update(led.task_ids)
-        for task_id, n in led.notified.items():
-            entry = notified.setdefault(task_id, dict(n))
-            if not entry["tool_use_id"]:
-                entry["tool_use_id"] = n["tool_use_id"]
-        delivered.update(led.delivered)
-    out: list[dict] = []
-    settled: set[str] = set()  # tool_use_ids whose work has reported over
-    for task_id, n in notified.items():
-        tool_use_id = n["tool_use_id"] or task_ids.get(task_id, "")
-        settled.add(tool_use_id)
-        # A background subagent's own task queues its notice in this transcript
-        # too, but under a call this session never made, and the subagent takes
-        # it at its next tool boundary — not when someone types here.
-        if task_id in delivered or (n["tool_use_id"] and n["tool_use_id"] not in calls):
-            continue
-        info = launched.get(tool_use_id) or {
-            "type": "task", "description": n["summary"][:200], "command": ""}
-        out.append({**info, "state": "undelivered", "ts": n["ts"]})
-    for tool_use_id, info in launched.items():
-        if tool_use_id not in settled:
-            out.append({**info, "state": "running", "ts": 0.0})
-    return out
+_background_ledger = fold_by_file(_Ledger)
 
 
 # How far from the /clear row the transcript it left behind was last written. The
@@ -1505,7 +1380,7 @@ _CLEAR_CHAIN_MAX = 20
 # Cleared transcript -> the one it was cleared out of. Kept once found: the old
 # file is done being written, so the answer can't change, and finding it again
 # would stat the whole project directory per hop on every refresh.
-_cleared_out_of: OrderedDict[str, Path] = OrderedDict()
+_cleared_out_of: dict[str, Path] = {}
 
 
 @memo_by_file
@@ -1542,11 +1417,8 @@ def _cleared_from(path: Path, cleared: float) -> Optional[Path]:
     sessions in one directory cleared in the same second (a dispatcher clears
     several at once) both qualify; then the process's first session decides."""
     key = str(path)
-    with _memo_lock:
-        hit = _cleared_out_of.get(key)
-        if hit is not None:
-            _cleared_out_of.move_to_end(key)
-            return hit
+    if hit := _cleared_out_of.get(key):
+        return hit
     found: list[Path] = []
     try:
         with os.scandir(path.parent) as it:
@@ -1565,10 +1437,7 @@ def _cleared_from(path: Path, cleared: float) -> Optional[Path]:
         found = [p for p in found if root and _root_session(p) == root]
     if len(found) != 1:
         return None  # looked for again next time: the new rows may name the root
-    with _memo_lock:
-        _cleared_out_of[key] = found[0]
-        if len(_cleared_out_of) > _MEMO_SIZE:
-            _cleared_out_of.popitem(last=False)
+    _cleared_out_of[key] = found[0]
     return found[0]
 
 
@@ -1599,15 +1468,15 @@ def extract_background_tasks(path: str | Path, since: float = 0.0) -> list[dict]
     one a person has to close, and it looks exactly like a session still working.
 
     /clear starts a fresh transcript but keeps the backgrounded work running, and
-    its notices land in the new one. Read alone, the new transcript showed none of
-    that work: the card said "no background tasks", and triage offered to close a
-    session whose tasks were still going. With `since`, the process's start (epoch
-    s), the transcripts it cleared out of are read first, oldest first; without
-    it, `path` alone.
+    its notices land in the new one. With `since`, the process's start (epoch s),
+    the transcripts it cleared out of are read first, oldest first; without it,
+    `path` alone.
     """
     path = Path(path)
-    chain = _clear_chain(path, since) if since else [path]
-    return _settle([_background_ledger(p) for p in reversed(chain)])
+    whole = _Ledger()
+    for p in reversed(_clear_chain(path, since) if since else [path]):
+        whole.add(_background_ledger(p))
+    return whole.outstanding()
 
 
 class _PlanHistory:

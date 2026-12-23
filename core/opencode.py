@@ -10,7 +10,7 @@ from typing import Optional
 from .search import excerpt, find
 from .sessions import HOME_BASE
 from .textcap import MESSAGE_CHARS, TOOL_ARG_CHARS, TOOL_RESULT_CHARS, cap_text
-from .transcripts import _SKILL_PATH_RE, ActivityTally, event
+from .transcripts import ActivityTally, event
 
 OPENCODE_DB = HOME_BASE / ".local/share/opencode/opencode.db"
 
@@ -177,32 +177,13 @@ def _activity(calls: list[tuple[str, dict]]) -> dict:
     (all lowercase), the file path under filePath (not file_path)."""
     t = ActivityTally()
     for tool, inp in calls:
-        fp = inp.get("filePath", "") or inp.get("file_path", "") or ""
-        cmd = inp.get("command", "") or ""
-
-        # Skill formal invocation (opencode has a 'skill' tool)
         if tool == "skill":
-            name = inp.get("name", "")
-            if name:
+            if name := inp.get("name", ""):
                 t.invokes[name] += 1
-
-        # File operations on skill files
-        if tool in ("read", "write", "edit", "patch"):
-            m = _SKILL_PATH_RE.search(fp)
-            if m:
-                (t.skill_reads if tool == "read" else t.skill_writes)[m.group(1)] += 1
-
-        # File operations on memory files
-        if tool in ("read", "write", "edit", "patch") and "/memory/" in fp:
-            mem_name = fp.rsplit("/", 1)[-1].replace(".md", "")
-            if mem_name == "MEMORY":
-                continue
-            t.memory(mem_name, tool, "edit" if tool == "patch" else tool)
-
-        # Bash referencing skills
-        if tool == "bash" and ("skills/" in cmd or "SKILL.md" in cmd):
-            t.bash_refs.update(set(_SKILL_PATH_RE.findall(cmd)) or ("_general",))
-
+        elif tool in ("read", "write", "edit", "patch"):
+            t.file(inp.get("filePath", "") or inp.get("file_path", "") or "", tool)
+        elif tool == "bash":
+            t.shell(inp.get("command", "") or "")
     return t.result(set(t.invokes) | set(t.skill_reads) | set(t.skill_writes))
 
 
