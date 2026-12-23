@@ -1315,6 +1315,13 @@ class _Ledger:
             if isinstance(content, str):
                 self._note_finished(content, d.get("timestamp", ""))
                 return
+            # A TaskStop's answer is the report and its delivery in one: a stopped
+            # background command nearly always sends no notice of its own.
+            stop = d.get("toolUseResult")
+            if isinstance(stop, dict) and str(stop.get("message")).startswith("Successfully stopped task"):
+                self.notified.setdefault(stop["task_id"], {
+                    "tool_use_id": "", "ts": _parse_ts(d.get("timestamp", "")), "summary": ""})
+                self.delivered.add(stop["task_id"])
             for c in _blocks(content):
                 if c.get("type") == "tool_result" and c.get("tool_use_id") in self.launched:
                     named = _LAUNCH_TASK_ID_RE.search(
