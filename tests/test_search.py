@@ -246,6 +246,7 @@ class OpenCodeSearchTests(unittest.TestCase):
         conn.executemany("INSERT INTO part VALUES (?, ?)", [
             ("lower", json.dumps({"type": "text", "text": "edit the file"})),
             ("upper", json.dumps({"type": "text", "text": "Edit the file"})),
+            ("long", json.dumps({"type": "text", "text": "x" * 600 + " the plans"})),
         ])
         conn.commit()
         conn.close()
@@ -256,6 +257,10 @@ class OpenCodeSearchTests(unittest.TestCase):
     def test_smart_case(self):
         self.assertEqual(sorted(opencode.search_opencode("edit")), ["lower", "upper"])
         self.assertEqual(list(opencode.search_opencode("Edit")), ["upper"])
+
+    def test_a_long_part_is_searched_to_its_end(self):
+        (snippet,) = opencode.search_opencode("the plans")["long"]
+        self.assertIn("the plans", snippet)
 
 
 if __name__ == "__main__":

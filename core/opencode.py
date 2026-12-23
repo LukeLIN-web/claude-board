@@ -122,7 +122,7 @@ def opencode_timeline(session_id: str, limit: int = 2000) -> list[dict]:
 def search_opencode(query: str) -> dict[str, list[str]]:
     """Search OpenCode parts for a query. Returns {session_id: [snippets]}."""
     rows = _rows("""
-            SELECT p.session_id, substr(p.data, 1, 500)
+            SELECT p.session_id, p.data
             FROM part p
             WHERE p.data LIKE ?
             AND json_extract(p.data, '$.type') IN ('text', 'tool')

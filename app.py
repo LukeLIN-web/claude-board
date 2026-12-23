@@ -129,11 +129,11 @@ def _aside(w: dict) -> dict | None:
     return btwlog.latest(sid)
 
 
-def _claude_card(w: dict, permission: perms.PermEvent | None) -> None:
+def _claude_card(w: dict, permission: str | None) -> None:
     """Add to `w`, a Claude window's dict, what its card shows from the transcript
     and the pane. Codex's and hmz's arrive with theirs (codex_window_dicts,
     hmz_window_dicts)."""
-    w["permission_msg"] = permission.msg if permission else None
+    w["permission_msg"] = permission
     tp = w["transcript_path"]
     if tp:
         if not w["name"]:

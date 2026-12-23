@@ -973,7 +973,7 @@ def _said(epic: Path, events: list[dict], limit: int) -> list[dict]:
 
 def hmz_timeline(path: str | Path | None, limit: int = 60,
                  typed: list[dict] = (), since_ms: float = 0) -> list[dict]:
-    """A run as TurnEvent-compatible dicts: off its epic, the task it began on,
+    """A run as transcripts.event dicts: off its epic, the task it began on,
     each session an agent opened (tagged `extra.agent` with whose), each flow it
     called and its return, and how it ended; and the newest of what its agents
     said in their sessions (see _said) — in the order they happened.
