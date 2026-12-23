@@ -448,12 +448,6 @@ class SendPromptReadinessTests(unittest.TestCase):
         p.send_text.assert_called_once()
         self.assertTrue(r["ok"])
 
-    def test_ready_pane_sends_without_waiting_or_keys(self):
-        r, p = self._send(self._READY)
-        p.send_keys.assert_not_called()
-        p.send_text.assert_called_once()
-        self.assertTrue(r["ok"])
-
     def test_a_task_line_is_not_a_claude_composer(self):
         # Codex's glyph on a Claude pane is a task line, not a place to type.
         r, p = self._send(self._BOOTING + _CLAUDE_TASKS)
@@ -494,29 +488,18 @@ class SendPromptReadinessTests(unittest.TestCase):
 
     def test_a_numbered_suggestion_in_the_composer_is_not_a_picker(self):
         # A reply ending on "1. … 2. …" leaves that choice as Claude's dim
-        # suggestion in the empty composer. Read as a picker's cursor row, every
-        # send to the card failed "a picker is open on this pane".
-        screen = ("  要么回复里不写 7.5 pt。\n\n"
-                  "────────────\n"
-                  "❯ 1. 确认，先发 JkVw 2. 按词云重写，下限提到 7.5 重画\n"
-                  "────────────\n"
-                  "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n")
-        with _pane(screen) as p:
-            r = actions.send_prompt(p.card, "hello")
-        self.assertTrue(r["ok"], r)
-        p.send_text.assert_called_once()
-
-    def test_a_numbered_suggestion_under_a_named_rule_is_not_a_picker(self):
-        # A renamed session's composer opens with a rule that carries its name.
-        screen = ("  8. 附录 K 的两个占比用哪种判法。\n\n"
-                  "──────────────────────── agent-harness-dispatcher ─\n"
-                  "❯ 1. 按 wba 推荐 2. 换 4. 不换\n"
-                  "───────────────────────────────────────────────────\n"
-                  "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n")
-        with _pane(screen) as p:
-            r = actions.send_prompt(p.card, "hello")
-        self.assertTrue(r["ok"], r)
-        p.send_text.assert_called_once()
+        # suggestion in the empty composer. A renamed session's composer opens
+        # with a rule that carries its name.
+        for name, rule in (("plain rule", "────────────"),
+                           ("named rule", "──────────────────────── agent-harness-dispatcher ─")):
+            screen = (f"  要么回复里不写 7.5 pt。\n\n{rule}\n"
+                      "❯ 1. 确认，先发 JkVw 2. 按词云重写，下限提到 7.5 重画\n"
+                      "────────────\n"
+                      "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n")
+            with self.subTest(name), _pane(screen) as p:
+                r = actions.send_prompt(p.card, "hello")
+                self.assertTrue(r["ok"], r)
+                p.send_text.assert_called_once()
 
 
 def _fail_send(after_text, cli_reading=True):
@@ -1254,6 +1237,13 @@ class SwitchModelTests(unittest.TestCase):
     """switch_model drives the dialog by keypress, so the tests assert on the keys
     it sends — Enter would save the pick as the user's default, "s" must not."""
 
+    @contextlib.contextmanager
+    def _model_sent(self, *screens):
+        """A pane showing `screens`, where sending "/model" always succeeds."""
+        with _pane(*screens, window=_fake_window("/dev/pts/9"), pane="%1") as p, \
+             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}):
+            yield p
+
     def _drive(self, alias, cursor_start=4, rows=5, names=None, window=None,
                confirm=False, confirm_cursor=1, confirm_sticks=False):
         """Fake a dialog whose cursor wraps 1..rows and moves on each Down.
@@ -1325,8 +1315,7 @@ class SwitchModelTests(unittest.TestCase):
                         state["screen"] = "closed"
             return {"ok": True}
 
-        with _pane(window=_fake_window("/dev/pts/9"), pane="%1") as p, \
-             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}):
+        with self._model_sent() as p:
             p.capture_pane.side_effect = capture
             p.send_keys.side_effect = send_keys
             r = actions.switch_model(p.card, alias)
@@ -1435,8 +1424,7 @@ class SwitchModelTests(unittest.TestCase):
                 state["screen"] = "closed"
             return {"ok": True}
 
-        with _pane(window=_fake_window("/dev/pts/9"), pane="%1") as p, \
-             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}):
+        with self._model_sent() as p:
             p.capture_pane.side_effect = capture
             p.send_keys.side_effect = send_keys
             r = actions.switch_model(p.card, "fable")
@@ -1446,8 +1434,7 @@ class SwitchModelTests(unittest.TestCase):
         self.assertEqual(state["screen"], "closed")
 
     def test_dialog_that_never_opens_gets_no_keys(self):
-        with _pane("❯ /model\n", window=_fake_window("/dev/pts/9"), pane="%1") as p, \
-             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}):
+        with self._model_sent("❯ /model\n") as p:
             r = actions.switch_model(p.card, "fable")
         self.assertIn("never opened", r["error"])
         p.send_keys.assert_not_called()
@@ -1913,19 +1900,13 @@ class ConfirmTrustPromptTests(unittest.TestCase):
 
     def test_answers_the_prompt_once_it_paints(self):
         # Two empty polls while Claude boots, then the dialog: cursor on "No,
-        # exit" as it opens, on Yes after the Down, gone after the Enter.
+        # exit" as it opens, on Yes after the Down, gone after the Enter. That
+        # cursor row draws "❯" too, and must not read as a live composer.
         r, sent = self._run(["", "", _TRUST_PROMPT,
                              _TRUST_PROMPT, _TRUST_PROMPT_ON_YES, _LIVE_TEXT])
         self.assertTrue(r["answered"])
         self.assertEqual(r["reason"], "")
         self.assertEqual(sent, [("Down",), ("Enter",)])
-
-    def test_prompt_is_tested_before_the_composer_marker(self):
-        # The dialog's cursor row draws "❯" too. Reading that as a live composer
-        # would walk away from the very prompt this exists to answer.
-        r, sent = self._run([_TRUST_PROMPT, _TRUST_PROMPT_ON_YES, _LIVE_TEXT])
-        self.assertTrue(r["answered"])
-        self.assertNotEqual(r["reason"], "already trusted")
 
     def test_settles_before_the_first_keypress(self):
         # Keys sent the instant the dialog paints are swallowed by a TUI that

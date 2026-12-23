@@ -432,93 +432,64 @@ class NewWindowTests(unittest.TestCase):
         self.assertIn(cancel, calls)
         self.assertLess(calls.index(_argv(calls, "new-session")), calls.index(cancel))
 
+    def _spawned(self, env, venv_bins=(), cmd=("claude",), **kw):
+        """The new-window argv of a spawn by a board whose environment is `env`."""
+        calls = []
+        with mock.patch.dict("os.environ", env, clear=True), \
+             mock.patch.object(tmux, "_venv_bin_dirs", return_value=set(venv_bins)), \
+             _patch_run(_server(calls)):
+            r = tmux.new_window("/tmp", list(cmd), **kw)
+        self.assertTrue(r["ok"], r)
+        return _argv(calls, "new-window")
+
     def test_spawned_command_force_unsets_board_venv_markers(self):
         # A long-lived tmux server started while the board's .venv was active
-        # re-injects VIRTUAL_ENV into every new pane. When the board is in a venv,
-        # the pane command must be wrapped in `env -u …` so the spawned session
-        # can't inherit those markers regardless of the server's stale env.
-        calls = []
-        with mock.patch.dict("os.environ", {"PATH": "/opt/bin"}, clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value={"/board/.venv/bin"}):
-            with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp", ["claude"])
-        self.assertTrue(r["ok"])
-        new_win_argv = _argv(calls, "new-window")
-        # `env -u VIRTUAL_ENV -u VIRTUAL_ENV_PROMPT -u PYTHONHOME` precedes `claude`.
-        claude_idx = new_win_argv.index(_EXE)
-        self.assertEqual(new_win_argv[claude_idx - 7:claude_idx],
+        # re-injects VIRTUAL_ENV into every new pane, whatever the client's env.
+        argv = self._spawned({"PATH": "/opt/bin"}, venv_bins=["/board/.venv/bin"])
+        self.assertEqual(argv[-8:],
                          ["env", "-u", "VIRTUAL_ENV",
-                          "-u", "VIRTUAL_ENV_PROMPT", "-u", "PYTHONHOME"])
+                          "-u", "VIRTUAL_ENV_PROMPT", "-u", "PYTHONHOME", _EXE])
 
     def test_bare_path_pane_gets_the_cli_dir_appended(self):
         # A board started with a bare PATH finds claude in ~/.local/bin by
-        # absolute path, but the pane inherits the bare PATH — so the session's
-        # hooks could not find jq or claude there. The pane's PATH gains that
-        # dir, appended so nothing the board's PATH already resolves is shadowed.
-        calls = []
-        with mock.patch.dict("os.environ", {"PATH": "/usr/bin:/bin"}, clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
-            with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp", ["claude"])
-        self.assertTrue(r["ok"])
-        self.assertEqual(_argv(calls, "new-window")[-3:],
-                         ["env", "PATH=/usr/bin:/bin:/opt/bin",
-                          _EXE])
+        # absolute path, but the session's hooks look for jq and claude on the
+        # pane's PATH. Appended, so nothing it already resolves is shadowed.
+        argv = self._spawned({"PATH": "/usr/bin:/bin"})
+        self.assertEqual(argv[-3:], ["env", "PATH=/usr/bin:/bin:/opt/bin", _EXE])
 
     def test_cli_dir_follows_the_venv_unsets_on_the_board_path(self):
         # `env` takes `-u` options before assignments, and the base is the
         # spawn PATH — the board's own venv bin stays stripped.
-        calls = []
-        with mock.patch.dict("os.environ", {"PATH": "/board/.venv/bin:/usr/bin"},
-                             clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value={"/board/.venv/bin"}):
-            with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp", ["claude"])
-        self.assertTrue(r["ok"])
-        new_win_argv = _argv(calls, "new-window")
-        claude_idx = new_win_argv.index(_EXE)
-        self.assertEqual(new_win_argv[claude_idx - 8:claude_idx],
+        argv = self._spawned({"PATH": "/board/.venv/bin:/usr/bin"},
+                             venv_bins=["/board/.venv/bin"])
+        self.assertEqual(argv[-9:],
                          ["env", "-u", "VIRTUAL_ENV", "-u", "VIRTUAL_ENV_PROMPT",
-                          "-u", "PYTHONHOME", "PATH=/usr/bin:/opt/bin"])
+                          "-u", "PYTHONHOME", "PATH=/usr/bin:/opt/bin", _EXE])
 
     def test_pane_path_gains_the_dirs_of_what_the_cli_runs(self):
         # An hmz from conda's bin starts claude from ~/.local/bin, whose RLCR
-        # Stop hook needs codex on PATH: with only conda's bin added it blocked
-        # every turn on "Codex CLI Not Found". Each dir is added once, and a CLI
-        # this host lacks adds nothing.
+        # Stop hook needs codex on PATH. Each dir is added once, and a CLI this
+        # host lacks adds nothing.
         found = {"hmz": "/conda/bin/hmz", "claude": "/u/.local/bin/claude",
                  "codex": "/u/.local/bin/codex"}
-        calls = []
-        with mock.patch.dict("os.environ", {"PATH": "/usr/bin"}, clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()), \
-             mock.patch.object(tmux, "_resolve_cli", side_effect=found.get):
-            with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp", ["hmz"], runs=("claude", "codex", "jq"))
-        self.assertTrue(r["ok"])
-        self.assertEqual(_argv(calls, "new-window")[-3:],
+        with mock.patch.object(tmux, "_resolve_cli", side_effect=found.get):
+            argv = self._spawned({"PATH": "/usr/bin"}, cmd=["hmz"],
+                                 runs=("claude", "codex", "jq"))
+        self.assertEqual(argv[-3:],
                          ["env", "PATH=/usr/bin:/conda/bin:/u/.local/bin",
                           "/conda/bin/hmz"])
 
     def test_dirs_already_on_the_board_path_are_not_added(self):
         found = {"hmz": "/conda/bin/hmz", "claude": "/u/.local/bin/claude"}
-        calls = []
-        with mock.patch.dict("os.environ", {"PATH": "/u/.local/bin:/conda/bin"},
-                             clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()), \
-             mock.patch.object(tmux, "_resolve_cli", side_effect=found.get):
-            with _patch_run(_server(calls)):
-                tmux.new_window("/tmp", ["hmz"], runs=("claude",))
-        self.assertEqual(_argv(calls, "new-window")[-1:], ["/conda/bin/hmz"])
-        self.assertFalse(any(a.startswith("PATH=") for a in _argv(calls, "new-window")))
+        with mock.patch.object(tmux, "_resolve_cli", side_effect=found.get):
+            argv = self._spawned({"PATH": "/u/.local/bin:/conda/bin"}, cmd=["hmz"],
+                                 runs=("claude",))
+        self.assertEqual(argv[-1:], ["/conda/bin/hmz"])
+        self.assertFalse(any(a.startswith("PATH=") for a in argv))
 
     def test_empty_board_path_gets_just_the_cli_dir(self):
         # No leading separator: an empty PATH entry means the cwd.
-        calls = []
-        with mock.patch.dict("os.environ", {}, clear=True), \
-             mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
-            with _patch_run(_server(calls)):
-                tmux.new_window("/tmp", ["claude"])
-        self.assertIn("PATH=/opt/bin", _argv(calls, "new-window"))
+        self.assertIn("PATH=/opt/bin", self._spawned({}))
 
     def test_new_window_nonzero_exit_returns_error(self):
         with mock.patch.dict("os.environ", {}, clear=True):
@@ -1464,21 +1435,10 @@ class ComposerHasTailTests(unittest.TestCase):
         self.assertTrue(self._tail(fixture_text("composer_scrolled.txt"), _SCROLLED_DRAFT))
 
     def test_claude_text_landed_with_tasklist_below_composer(self):
-        # Claude renders the todo summary BELOW the input composer, and each
-        # blocked task carries a `›` separator. Anchoring on the LAST `›` (a task
-        # line, below our text) would look past the composer and wrongly report
-        # the prompt never landed. The ❯ composer holds our text → landed.
-        cap = (
-            "  ✻ Cogitated for 2m 10s\n"
-            "────────────\n"
-            "❯ start the training run now\n"
-            "────────────\n"
-            "  10 tasks (0 done, 1 in progress, 9 open)\n"
-            "  ◼ task1: New pool mining + eligibility + dedup\n"
-            "  ◻ task2: Render spec v5 › blocked by #1\n"
-            "  ◻ task3: Objective function › blocked by #2\n"
-        )
-        self.assertTrue(self._tail(cap, "start the training run now"))
+        # Anchoring on the LAST `›` (a task line, below our text) would look past
+        # the composer and wrongly report the prompt never landed.
+        self.assertTrue(self._tail(_claude_pane_with_tasks("start the training run now"),
+                                   "start the training run now"))
 
     def test_codex_stranded_prompt_is_detected_with_codex_marker(self):
         cap = (
@@ -1676,72 +1636,57 @@ class ClearComposerTests(unittest.TestCase):
     against the pane, falling back to blind presses when the pane won't redraw."""
 
     @staticmethod
+    def _clear(*screens):
+        """The tmux calls _clear_composer makes on a pane showing `screens`, one
+        per capture, the last of them from then on (None: the capture fails)."""
+        seq = list(screens)
+        calls = []
+
+        def capture(*_a, **_k):
+            text = seq.pop(0) if len(seq) > 1 else seq[0]
+            return {"ok": False} if text is None else {"ok": True, "text": text}
+
+        with _patch_run(_recorder(calls)), \
+                mock.patch.object(tmux.time, "sleep"), \
+                mock.patch.object(tmux, "capture_pane", side_effect=capture):
+            tmux._clear_composer("%5", "❯")
+        return calls
+
+    @staticmethod
     def _presses(calls):
         return sum(_clear_presses(c) for c in calls)
 
     def test_press_is_end_then_ctrl_u_then_backspace(self):
         # Ctrl-U alone only kills LEFT of the cursor on its visual row (live on
-        # v2.1.286/287): a leftover with the cursor mid-line kept its tail and the
-        # next prompt went out with it appended. End first takes the whole row;
-        # Backspace joins an emptied row onto the one above. Pin the order: the
-        # keys go in one send-keys.
-        calls = []
-        screens = iter(["❯ aaa\n  bbb\n────────────\n", "❯ \n────────────\n"])
-        with _patch_run(_recorder(calls)), \
-                mock.patch.object(tmux.time, "sleep"), \
-                mock.patch.object(tmux, "capture_pane",
-                                  side_effect=lambda *a, **k: {"ok": True, "text": next(screens)}):
-            tmux._clear_composer("%5", "❯")
+        # v2.1.286/287). End first takes the whole row; Backspace joins an emptied
+        # row onto the one above. Pin the order: the keys go in one send-keys.
+        calls = self._clear("❯ aaa\n  bbb\n────────────\n", "❯ \n────────────\n")
         self.assertEqual(tmux._CLEAR_KEYS, ("End", "C-u", "BSpace"))
         sends = [c for c in calls if "send-keys" in c]
         self.assertEqual(len(sends), 1)
         self.assertEqual(sends[0][-3:], ["End", "C-u", "BSpace"])
 
     def test_presses_once_per_line_until_empty(self):
-        screens = iter([
-            "❯ line-a line-a line-a\n  line-b line-b\n────────────\n",
-            "❯ line-a line-a line-a\n────────────\n",
-            "❯ \n────────────\n",
-        ])
-        calls = []
-        with _patch_run(_recorder(calls)), \
-                mock.patch.object(tmux.time, "sleep"), \
-                mock.patch.object(tmux, "capture_pane",
-                                  side_effect=lambda *a, **k: {"ok": True, "text": next(screens)}):
-            tmux._clear_composer("%5", "❯")
+        calls = self._clear("❯ line-a line-a line-a\n  line-b line-b\n────────────\n",
+                            "❯ line-a line-a line-a\n────────────\n",
+                            "❯ \n────────────\n")
         self.assertEqual(self._presses(calls), 2)  # one per non-empty read, none once empty
 
     def test_already_empty_composer_sends_nothing(self):
         for name, screen in (("bare", "❯ \n────────────\n"),
                              ("task list below", _claude_pane_with_tasks())):
             with self.subTest(name):
-                calls = []
-                with _patch_run(_recorder(calls)), \
-                        mock.patch.object(tmux.time, "sleep"), \
-                        mock.patch.object(tmux, "capture_pane",
-                                          return_value={"ok": True, "text": screen}):
-                    tmux._clear_composer("%5", "❯")
-                self.assertEqual(self._presses(calls), 0)
+                self.assertEqual(self._presses(self._clear(screen)), 0)
 
     def test_stalled_pane_falls_back_to_blind_presses(self):
         # A stalled TUI never redraws: the same screen comes back after a press
         # (no progress), so the loop must stop reading and queue enough blind
         # presses to clear a worst-case wrapped paste whenever the pane wakes.
-        calls = []
-        with _patch_run(_recorder(calls)), \
-                mock.patch.object(tmux.time, "sleep"), \
-                mock.patch.object(tmux, "capture_pane",
-                                  return_value={"ok": True, "text": "❯ stuck text\n────────────\n"}):
-            tmux._clear_composer("%5", "❯")
-        self.assertGreaterEqual(self._presses(calls), tmux._CLEAR_BLIND_PRESSES)
+        self.assertGreaterEqual(self._presses(self._clear("❯ stuck text\n────────────\n")),
+                                tmux._CLEAR_BLIND_PRESSES)
 
     def test_capture_failure_falls_back_to_blind_presses(self):
-        calls = []
-        with _patch_run(_recorder(calls)), \
-                mock.patch.object(tmux.time, "sleep"), \
-                mock.patch.object(tmux, "capture_pane", return_value={"ok": False}):
-            tmux._clear_composer("%5", "❯")
-        self.assertEqual(self._presses(calls), tmux._CLEAR_BLIND_PRESSES)
+        self.assertEqual(self._presses(self._clear(None)), tmux._CLEAR_BLIND_PRESSES)
 
 
 class CodexEnterSettleTests(unittest.TestCase):

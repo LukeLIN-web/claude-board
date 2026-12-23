@@ -25,12 +25,9 @@ BANNER = """\
 
 class BannerModelTests(unittest.TestCase):
     def test_reads_the_model_line(self):
+        # Effort and plan change without the model changing; neither belongs on
+        # the card.
         self.assertEqual(actions.banner_model(BANNER), "Opus 5")
-
-    def test_effort_and_plan_are_not_part_of_the_model(self):
-        # Both change without the model changing; neither belongs on the card.
-        self.assertNotIn("effort", actions.banner_model(BANNER))
-        self.assertNotIn("Claude Max", actions.banner_model(BANNER))
 
     def test_context_qualifier_is_dropped(self):
         # The transcript records "claude-opus-5" for a 1M session too, so keeping

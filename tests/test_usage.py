@@ -19,17 +19,12 @@ from unittest import mock
 
 import app as appmod
 from core import sessions, tmux, usage
-
-_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-
-
-def _fixture(name: str) -> str:
-    return (_FIXTURES / name).read_text()
+from tests.helpers import fixture_text
 
 
 class ParseLimitsTests(unittest.TestCase):
     def test_settled_panel_reads_every_limit(self):
-        self.assertEqual(usage.parse_limits(_fixture("usage_panel.txt")), [
+        self.assertEqual(usage.parse_limits(fixture_text("usage_panel.txt")), [
             {"label": "Current session", "used": 5,
              "resets": "1:19pm (America/Los_Angeles)"},
             {"label": "Current week (all models)", "used": 23,
@@ -41,7 +36,7 @@ class ParseLimitsTests(unittest.TestCase):
     def test_contributor_lines_are_not_limits(self):
         # "83% of your usage was at >150k context" and the skill/subagent shares
         # are percentages too, of something else.
-        labels = [lim["label"] for lim in usage.parse_limits(_fixture("usage_panel.txt"))]
+        labels = [lim["label"] for lim in usage.parse_limits(fixture_text("usage_panel.txt"))]
         self.assertTrue(all(lab.startswith("Current") for lab in labels), labels)
 
     def test_an_empty_bar_still_has_its_heading(self):
@@ -63,12 +58,13 @@ class ParseLimitsTests(unittest.TestCase):
             {"label": "Current week (all models)", "used": 93,
              "resets": "Dec 16, 9pm (America/Los_Angeles) · day 2 of 7"}])
 
+
 class SettledTests(unittest.TestCase):
     def test_settled_panel(self):
-        self.assertTrue(usage.usage_settled(_fixture("usage_panel.txt")))
+        self.assertTrue(usage.usage_settled(fixture_text("usage_panel.txt")))
 
     def test_cached_paint_is_not_settled(self):
-        text = _fixture("usage_panel_refreshing.txt")
+        text = fixture_text("usage_panel_refreshing.txt")
         self.assertEqual(len(usage.parse_limits(text)), 2)
         self.assertFalse(usage.usage_settled(text))
 
@@ -80,7 +76,7 @@ class PanelSaysTests(unittest.TestCase):
     def test_says_what_follows_the_session_block(self):
         # Not a captured screen: what the tab shows for a login without plan
         # limits hasn't been seen. The session block and footer are real.
-        panel = _fixture("usage_panel.txt")
+        panel = fixture_text("usage_panel.txt")
         head = panel[:panel.index("   Current session")]
         text = head + "   Limits are shown for Claude subscriptions only\n\n   Esc to cancel\n"
         self.assertEqual(usage._panel_says(text),
@@ -129,22 +125,22 @@ class OpenPanelTests(unittest.TestCase):
 
     def test_the_echo_reads_as_an_unsent_command_to_send_text(self):
         # Why _open_panel doesn't use send_text's submit check.
-        self.assertTrue(tmux._tail_in(_fixture("status_panel_echo.txt"), "/status", "❯"))
+        self.assertTrue(tmux._tail_in(fixture_text("status_panel_echo.txt"), "/status", "❯"))
 
     def test_an_open_panel_is_one_enter(self):
-        opened, keys = self._run([_fixture("status_panel_echo.txt")])
+        opened, keys = self._run([fixture_text("status_panel_echo.txt")])
         self.assertTrue(opened)
         self.assertEqual(keys, ["Enter"])
 
     def test_a_swallowed_enter_is_pressed_again(self):
         stranded = "─" * 40 + "\n❯ /status\n" + "─" * 40 + "\n"
-        opened, keys = self._run([stranded] * 3 + [_fixture("status_panel_echo.txt")])
+        opened, keys = self._run([stranded] * 3 + [fixture_text("status_panel_echo.txt")])
         self.assertTrue(opened)
         self.assertEqual(keys, ["Enter", "Enter"])
 
     def test_a_panel_slow_to_draw_gets_no_second_enter(self):
         submitted = "─" * 40 + "\n❯ \n" + "─" * 40 + "\n"
-        opened, keys = self._run([submitted] * 3 + [_fixture("status_panel_echo.txt")])
+        opened, keys = self._run([submitted] * 3 + [fixture_text("status_panel_echo.txt")])
         self.assertTrue(opened)
         self.assertEqual(keys, ["Enter"])
 
@@ -191,21 +187,18 @@ class ReadLimitsTests(unittest.TestCase):
             return usage._read_limits("%0")
 
     def test_the_fresh_paint_is_read(self):
-        panel = _fixture("usage_panel.txt")
+        panel = fixture_text("usage_panel.txt")
         self.assertEqual(self.read(panel, panel), {"ok": True, "limits": usage.parse_limits(panel)})
 
     def test_a_panel_still_refreshing_reads_as_none(self):
         # its cached paint can lack a row, and a missing row reads as room to spare
-        got = self.read(None, _fixture("usage_panel_refreshing.txt"))
+        got = self.read(None, fixture_text("usage_panel_refreshing.txt"))
         self.assertFalse(got["ok"])
         self.assertIn("still refreshing", got["error"])
 
 
 class ReadUsageTests(unittest.TestCase):
     def setUp(self):
-        usage._last.clear()
-
-    def tearDown(self):
         usage._last.clear()
 
     def test_concurrent_requests_share_one_probe(self):

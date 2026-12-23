@@ -68,7 +68,3 @@ class ParsePaneTipTests(unittest.TestCase):
     def test_empty_and_boxless(self):
         self.assertIsNone(actions.parse_pane_tip(""))
         self.assertIsNone(actions.parse_pane_tip("✦ You should know · x\n"))
-
-
-if __name__ == "__main__":
-    unittest.main()
