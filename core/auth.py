@@ -35,8 +35,9 @@ from string import Template
 from urllib.parse import parse_qs, urlencode
 
 from fastapi import APIRouter
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.websockets import WebSocketClose
 
 COOKIE_NAME = "fleet_auth"
 # Long-lived on purpose: this is read on a phone, and a gate that demands a
@@ -57,6 +58,11 @@ FAILURE_DELAY = 1.0
 # `X-Forwarded-For` grows the dict once per guess and never gives the memory
 # back — pruning on read only ever reclaims the key being read.
 FAILURE_SWEEP_AT = 1024
+
+
+def _same(given: str, secret: str) -> bool:
+    """compare_digest over bytes: over str it raises on anything non-ASCII."""
+    return hmac.compare_digest(given.encode(), secret.encode())
 
 
 class Gate:
@@ -115,14 +121,14 @@ class Gate:
             return False
         # Signature first, expiry second: an unsigned value should never get as
         # far as being reasoned about.
-        if not hmac.compare_digest(self._sign(expiry), parts[2]):
+        if not _same(parts[2], self._sign(expiry)):
             return False
         return expiry > (now if now is not None else time.time())
 
     # ---------- decisions ----------
 
     def password_ok(self, attempt: str) -> bool:
-        return bool(self.password) and hmac.compare_digest(attempt or "", self.password)
+        return bool(self.password) and _same(attempt, self.password)
 
     def token_ok(self, header: str | None) -> bool:
         """Bearer token for scripts. This is the thing the ngrok+OAuth setup
@@ -132,9 +138,10 @@ class Gate:
         scheme, _, value = header.partition(" ")
         if scheme.lower() != "bearer":
             return False
-        return hmac.compare_digest(value.strip(), self.api_token)
+        # Starlette hands header bytes over as latin-1.
+        return _same(value.strip().encode("latin-1").decode(errors="replace"), self.api_token)
 
-    def authorized(self, request: Request) -> bool:
+    def authorized(self, request: HTTPConnection) -> bool:
         if not self.enabled:
             return True
         if self.cookie_valid(request.cookies.get(COOKIE_NAME)):
@@ -243,14 +250,16 @@ class AuthMiddleware:
         self.exempt = frozenset(exempt)
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or not self.gate.enabled:
+        if scope["type"] == "lifespan" or not self.gate.enabled:
             await self.app(scope, receive, send)
             return
-        request = Request(scope)
-        if request.url.path in self.exempt or self.gate.authorized(request):
+        conn = HTTPConnection(scope)
+        if conn.url.path in self.exempt or self.gate.authorized(conn):
             await self.app(scope, receive, send)
             return
-        await self.gate.challenge(request)(scope, receive, send)
+        refusal = (WebSocketClose(code=1008) if scope["type"] == "websocket"
+                   else self.gate.challenge(Request(scope)))
+        await refusal(scope, receive, send)
 
 
 LOGIN_PAGE = Template("""<!doctype html>

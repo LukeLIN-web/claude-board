@@ -1036,9 +1036,11 @@ class FakeDaemon:
     def __init__(self, answers):
         self.answers, self.seen = answers, []
         # A short path: a Unix socket's must fit in about a hundred bytes.
-        self.path = os.path.join(tempfile.mkdtemp(prefix="hmzd"), "d.sock")
+        self.tmp = Path(tempfile.mkdtemp(prefix="hmzd"))
+        self.machine = self.tmp / f"humanize-{os.getuid()}"
+        self.machine.mkdir()
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.srv.bind(self.path)
+        self.srv.bind(str(self.machine / "daemon.sock"))
         self.srv.listen()
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -1077,23 +1079,25 @@ class TestDaemonQuestions(unittest.TestCase):
     def _daemon(self, answers):
         d = FakeDaemon(answers)
         self.addCleanup(d.close)
-        return mock.patch.object(hmzwire, "sock_path", return_value=d.path), d
+        return d
 
     def test_the_question_comes_from_hosts_status_of_the_workspace(self):
-        patch, d = self._daemon({"hosts.status": {"state": "running", "pending": [self.ASKED]}})
-        with patch:
-            self.assertEqual(hmzwire.pending("/home/u/proj"), [self.ASKED])
+        d = self._daemon({"hosts.status": {"state": "running", "pending": [self.ASKED]}})
+        self.assertEqual(hmzwire.pending(d.machine, "/home/u/proj"), [self.ASKED])
         self.assertEqual(d.seen[0][0], "session.hello")
         self.assertEqual(d.seen[1], ("hosts.status", {"workspace": "/home/u/proj"}))
 
     def test_no_daemon_is_no_answer(self):
-        with mock.patch.object(hmzwire, "sock_path", return_value=str(scratch_dir() / "none.sock")):
-            self.assertIsNone(hmzwire.pending("/home/u/proj"))
+        self.assertIsNone(hmzwire.pending(scratch_dir(), "/home/u/proj"))
 
     def test_a_refused_call_is_no_answer(self):
-        patch, _ = self._daemon({})
-        with patch:
-            self.assertIsNone(hmzwire.pending("/home/u/proj"))
+        self.assertIsNone(hmzwire.pending(self._daemon({}).machine, "/home/u/proj"))
+
+    def test_the_daemon_asked_is_the_one_in_hmz_s_own_temporary_directory(self):
+        d = self._daemon({"hosts.status": {"pending": [self.ASKED]}})
+        with mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None), \
+                mock.patch.object(hmz, "proc_environ", return_value={"TMPDIR": str(d.tmp)}):
+            self.assertEqual(_card(_window(status="busy"), RUN)["triage"], "asking")
 
     def _card(self, pending, status="busy"):
         with mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None), \

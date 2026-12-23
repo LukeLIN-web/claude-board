@@ -86,7 +86,7 @@ class CookieTests(unittest.TestCase):
         self.assertFalse(auth.Gate(password="different").cookie_valid(issued))
 
     def test_garbage_rejected(self):
-        for bad in ["", None, "nonsense", "v1.abc.def", "v2." + "0" * 10 + ".x", "a.b"]:
+        for bad in ["", None, "nonsense", "v1.abc.def", "v1.99999999999.é", "v2." + "0" * 10 + ".x", "a.b"]:
             self.assertFalse(self.gate.cookie_valid(bad), bad)
 
 
@@ -98,8 +98,15 @@ class TokenTests(unittest.TestCase):
 
     def test_wrong_or_malformed_token_rejected(self):
         gate = auth.Gate(password="pw", api_token="tok123")
-        for bad in ["Bearer nope", "tok123", "Basic tok123", "", None]:
+        for bad in ["Bearer nope", "Bearer é", "tok123", "Basic tok123", "", None]:
             self.assertFalse(gate.token_ok(bad), bad)
+
+    def test_non_ascii_secrets_work(self):
+        gate = auth.Gate(password="pässword", api_token="clé")
+        self.assertTrue(gate.password_ok("pässword"))
+        self.assertFalse(gate.password_ok("password"))
+        status, _ = call_middleware(gate, "/api/windows", headers={"authorization": "Bearer clé"})
+        self.assertEqual(status, 200)
 
     def test_unset_token_never_authorizes(self):
         """An empty configured token must not mean 'Bearer ' opens the door."""
@@ -116,6 +123,24 @@ class MiddlewareTests(unittest.TestCase):
         status, reached = call_middleware(auth.Gate(), "/api/windows")
         self.assertEqual(status, 200)
         self.assertTrue(reached)
+
+    def test_websockets_are_behind_the_gate(self):
+        reached, sent = [], []
+
+        async def downstream(scope, receive, send):
+            reached.append(scope["type"])
+
+        async def send(message):
+            sent.append(message["type"])
+
+        def connect(headers):
+            scope = {**make_request("/ws", headers).scope, "type": "websocket"}
+            asyncio.run(auth.AuthMiddleware(downstream, self.gate)(scope, None, send))
+
+        connect({})
+        self.assertEqual((reached, sent), ([], ["websocket.close"]))
+        connect({"authorization": "Bearer tok123"})
+        self.assertEqual(reached, ["websocket"])
 
     def test_anonymous_page_request_redirects_to_login(self):
         status, reached = call_middleware(self.gate, "/")

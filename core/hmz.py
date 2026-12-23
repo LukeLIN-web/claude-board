@@ -695,7 +695,7 @@ def hmz_window_dicts() -> list[dict]:
         # A flow waiting on its person: the question is the daemon's alone, never
         # on disk (see hmzwire). A line typed at the prompt answers one asked in
         # words; a form opens on enter, so that one is answered at the terminal.
-        waiting = hmzwire.pending(w.cwd) if w.status == "busy" else None
+        waiting = hmzwire.pending(_machine(w.pid), w.cwd) if w.status == "busy" else None
         if waiting:
             q = waiting[0]
             more = f"（还有 {len(waiting) - 1} 个）" if len(waiting) > 1 else ""

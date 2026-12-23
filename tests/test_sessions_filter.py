@@ -180,7 +180,7 @@ class CodexSearchFilterTests(unittest.TestCase):
 
     def test_hits_from_a_hidden_rollout_are_dropped(self):
         root = scratch_dir()
-        row = {"type": "event_msg", "payload": {"type": "user_message", "content": "the plans"}}
+        row = {"type": "event_msg", "payload": {"type": "user_message", "message": "the plans"}}
         secret = codex_rollout(root, "019a0005", "/shared/ws/secret", [row])
         shown = codex_rollout(root, "019a0006", "/shared/ws/proj", [row])
         lines = {2: json.dumps(row)}
@@ -189,6 +189,7 @@ class CodexSearchFilterTests(unittest.TestCase):
         # before it reads any hits out of them; stand in for that listing.
         listed = mock.Mock(stdout=f"{secret}\0{shown}\0".encode())
         with mock.patch.object(search, "CODEX_SESSIONS_DIR", root), \
+             mock.patch.object(search, "ripgrep", return_value="rg"), \
              mock.patch.object(search.subprocess, "run", return_value=listed):
             newest = search._newest_files("plans", 10, float("inf"))
             (hit,) = search._file_hits(shown, lines, [2], "plans")

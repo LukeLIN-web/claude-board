@@ -216,6 +216,25 @@ class TimeoutTests(_Transcripts):
         self.assertEqual(r, {"hits": [], "q": "needle", "error": "search ran past 0s"})
 
 
+class CodexTextTests(unittest.TestCase):
+    """A hit in a Codex message shows the message, whichever row holds it."""
+
+    def test_every_shape_of_a_message(self):
+        for row in (
+            {"type": "event_msg", "payload": {"type": "user_message", "message": "the plans"}},
+            {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "UserMessage", "content": [{"type": "text", "text": "the plans"}]}}},
+            {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "AgentMessage", "content": [{"type": "Text", "text": "the plans"}]}}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "the plans"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "the plans"}]}},
+        ):
+            with self.subTest(row["payload"]):
+                self.assertEqual(search._extract_text(row), "the plans")
+
+
 class ExcerptTests(unittest.TestCase):
     def test_follows_smart_case(self):
         text = "edit " * 40 + "Edit here"

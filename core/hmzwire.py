@@ -13,18 +13,13 @@ daemon: with none running there is no run.
 from __future__ import annotations
 
 import json
-import os
 import socket
 import struct
-import tempfile
+from pathlib import Path
 from typing import Optional
 
 PROTOCOL = "3.0.0"
 TIMEOUT = 2.0
-
-
-def sock_path() -> str:
-    return os.path.join(tempfile.gettempdir(), f"humanize-{os.getuid()}", "daemon.sock")
 
 
 def _recv(s: socket.socket, n: int) -> bytes:
@@ -52,13 +47,14 @@ def _call(s: socket.socket, ident: int, method: str, params: dict) -> dict:
             return msg.get("result") or {}
 
 
-def pending(workspace: str) -> Optional[list[dict]]:
-    """The questions the run in `workspace` (the workspace's own host) asked and nobody has
-    answered yet, oldest first; None when no daemon answers here or it refuses the call."""
+def pending(machine: Path, workspace: str) -> Optional[list[dict]]:
+    """The questions the run in `workspace` asked and nobody has answered yet, oldest
+    first, from the daemon whose directory is `machine` (hmz._machine); None when no
+    daemon answers there or it refuses the call."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
-            s.connect(sock_path())
+            s.connect(str(machine / "daemon.sock"))
             _call(s, 0, "session.hello",
                   {"protocol": PROTOCOL, "client": {"name": "claude-board", "kind": "bridge"}})
             return list(_call(s, 1, "hosts.status", {"workspace": workspace}).get("pending") or [])

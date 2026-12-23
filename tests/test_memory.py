@@ -116,6 +116,11 @@ class MemoryRouteTests(unittest.TestCase):
                          {"user": ["both"], "project": ["nested"], "unknown": ["plain"]})
         self.assertIn("second part", groups["unknown"][0]["content_preview"])
 
+    def test_no_projects_directory_is_no_memory(self):
+        with mock.patch.object(memory, "PROJECTS_DIR", self.mem / "none"):
+            self.assertIsNone(memory.memory_detail("plain"))
+            self.assertEqual(memory.list_memories(), {"groups": {}, "total": 0})
+
     def test_detail_shows_the_whole_body_of_a_file_without_frontmatter(self):
         (self.mem / "plain.md").write_text("first part\n\n---\n\nsecond part\n")
         d = appmod.api_memory_detail("plain")
