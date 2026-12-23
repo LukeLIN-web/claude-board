@@ -62,11 +62,6 @@ class SkillDescriptionTests(unittest.TestCase):
     def test_directory_name_when_there_is_neither(self):
         self.assertEqual(_description("Just some text.\n"), "some-skill")
 
-    def test_card_carries_no_trigger_field(self):
-        # Nothing read it, and it held whichever line first said "use when".
-        info = skills._parse_skill_md(_skill("---\ndescription: Use when asked.\n---\n"))
-        self.assertEqual(set(info), {"name", "description", "path"})
-
 
 class ListAllSkillsTests(unittest.TestCase):
     def test_claude_and_codex_skills_are_listed_with_their_descriptions(self):

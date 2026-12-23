@@ -79,9 +79,7 @@ def _parse_frontmatter(block: str) -> dict:
     `metadata:`. A field under `metadata:` stands in for a top-level one the
     file lacks and never replaces one it has, whichever comes first; keys
     indented under any other parent, or deeper under `metadata`, are not fields
-    of the file at all. (Every key used to lose its indent, so a `metadata.type`
-    written after a top-level `type` overwrote it and the memory was filed
-    under the wrong group.)
+    of the file at all.
     """
     top: dict = {}
     under_metadata: dict = {}
@@ -100,8 +98,7 @@ def _parse_frontmatter(block: str) -> dict:
 def split_frontmatter(text: str) -> tuple[dict, str]:
     """(frontmatter fields, body) of a memory file or a SKILL.md. The body is
     what follows the closing `---`; a file that doesn't open with a frontmatter
-    block is all body (it used to be cut at its first horizontal rule, as if
-    that closed one)."""
+    block is all body."""
     m = _FRONTMATTER.match(text)
     if not m:
         return {}, text
@@ -134,14 +131,10 @@ def list_memories(project_slug: Optional[str] = None) -> dict:
 
     projects = [PROJECTS_DIR / project_slug] if project_slug else PROJECTS_DIR.iterdir()
     groups: dict[str, list[dict]] = {}
-    total = 0
     for proj_dir in projects:
         mem_dir = proj_dir / "memory"
         if not mem_dir.is_dir():
             continue
-        # Parse MEMORY.md index: any memory referenced there is implicitly
-        # loaded into every session's system prompt (so explicit-read count
-        # alone is misleading).
         index_names = _parse_memory_index(mem_dir / "MEMORY.md")
         for f in sorted(mem_dir.glob("*.md")):
             if f.name == "MEMORY.md":
@@ -162,19 +155,16 @@ def list_memories(project_slug: Optional[str] = None) -> dict:
                 "project_slug": proj_dir.name,
                 "in_memory_index": f.stem in index_names,
             })
-            total += 1
 
-    return {"groups": groups, "total": total}
+    return {"groups": groups, "total": sum(map(len, groups.values()))}
 
 
 def _parse_memory_index(index_path) -> set:
-    """Parse MEMORY.md, extract memory file stems mentioned in it.
-    Any memory in this index is implicitly loaded into every session's
-    system prompt by the harness.
-    """
+    """The memory file stems MEMORY.md mentions. Claude Code loads that index
+    into every session's system prompt, so the reads counted for a memory
+    listed there understate its use."""
     try:
         text = index_path.read_text(errors="replace")
     except Exception:
         return set()
-    # Match patterns like `memory/foo.md`, `(foo.md)`, `[foo](foo.md)`, etc
-    return {m.group(1) for m in re.finditer(r'([A-Za-z0-9_-]+)\.md', text)}
+    return set(re.findall(r"([A-Za-z0-9_-]+)\.md", text))

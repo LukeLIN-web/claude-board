@@ -17,11 +17,7 @@ def _parse_skill_md(path: Path) -> Optional[dict]:
 
     The description is the frontmatter's `description` — the text Claude Code
     itself lists the skill by and matches requests against — else the body's
-    first `# ` heading, else the name. This used to skip the frontmatter and
-    stop at the first line that said "use when" or "trigger", keeping it as a
-    `trigger` nothing read; in most SKILL.md files that line is the
-    frontmatter's own `description: Use when…`, which comes before any heading,
-    so most skills showed their name a second time where the description goes.
+    first `# ` heading, else the name.
     """
     try:
         text = path.read_text(errors="replace")
