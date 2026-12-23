@@ -270,8 +270,8 @@ def extract_codex_session_activity(path: Path | str, since_ms: int = 0) -> dict:
             haystack = cmd + " " + workdir
 
             # Skill path mentions (in cmd OR workdir)
-            skill_matches = set(_SKILL_PATH_RE.findall(haystack))
-            skill_matches.update(_REPO_SKILL_PATH_RE.findall(haystack))
+            skill_matches = dict.fromkeys(_SKILL_PATH_RE.findall(haystack)
+                                          + _REPO_SKILL_PATH_RE.findall(haystack)).keys()
             if skill_matches:
                 write_kw = patch or any(k in cmd for k in ("write_file", " > ", " >> ", "tee ", "echo ", "cat <<", "cp ", "mv ", "mkdir", "apply_patch("))
                 tally.bash_refs.update(skill_matches)
@@ -280,13 +280,14 @@ def extract_codex_session_activity(path: Path | str, since_ms: int = 0) -> dict:
             # Memory path mentions. A command can't say edit from write, so an
             # edit counts as a write.
             write_kw = patch or any(k in cmd for k in (" > ", " >> ", "tee ", "echo ", "cat <<", "apply_patch("))
-            for mem_name in {m.group(1) for m in _MEMORY_PATH_RE.finditer(haystack)
-                             if m.group(1) != "MEMORY" or m.group(0).startswith("/.codex/memories/")}:
+            for mem_name in dict.fromkeys(
+                    m.group(1) for m in _MEMORY_PATH_RE.finditer(haystack)
+                    if m.group(1) != "MEMORY" or m.group(0).startswith("/.codex/memories/")):
                 tally.memory(mem_name, "write" if write_kw else "read")
     except Exception:
         pass
 
-    return {**tally.result(set(tally.skill_reads) | set(tally.skill_writes)),
+    return {**tally.result(tally.skill_reads | tally.skill_writes),
             "model": model, "effort": effort}
 
 

@@ -549,6 +549,13 @@ class TestMemoryActivity(unittest.TestCase):
         self.assertEqual(act["memory_ops"], [{"name": "notes", "operation": "read"},
                                              {"name": "notes", "operation": "write"}])
 
+    def test_names_come_in_the_order_the_commands_named_them(self):
+        names = [f"n{i}" for i in range(9, 0, -1)]
+        act = codex.extract_codex_session_activity(_write_rollout(ROLLOUT_LINES + [
+            _exec("cat " + " ".join(f"{self.MEM}/{n}.md /h/.claude/skills/{n}/SKILL.md" for n in names))]))
+        self.assertEqual([m["name"] for m in act["memory_ops"]], names)
+        self.assertEqual(act["skills_used"], names)
+
     def test_the_reverse_lookup_finds_the_session(self):
         from core import history
         s = history.HistorySession(**codex._codex_session(self.path))
