@@ -104,15 +104,17 @@ class SampleTests(unittest.TestCase):
 
 class LocalRowTests(unittest.TestCase):
 
-    def test_an_old_sample_is_stale_and_the_row_is_a_copy(self):
+    def test_an_old_sample_is_stale_and_card_names_stay_out_of_it(self):
         sample = {"ts": time.time() - gpus.STALE_AFTER - 1, "claims": [], "waiting": [],
                   "cards": [{"index": 0, "procs": [{"pid": 1, "session": None}]}]}
         with mock.patch.object(gpus, "_latest", sample):
             (row,) = gpus.local("a")
             self.assertEqual((row["host"], row["stale"]), ("a", True))
             self.assertNotIn("ts", row, "ts moves every sample; stale says what it means")
-            row["cards"][0]["procs"][0]["card"] = "1"
-            self.assertNotIn("card", sample["cards"][0]["procs"][0])
+            snap = {"windows": [], "gpus": gpus.local("a")}
+            gpus.attach(snap)
+        self.assertIn("card", snap["gpus"][0]["cards"][0]["procs"][0])
+        self.assertNotIn("card", sample["cards"][0]["procs"][0])
 
 
 class HistoryTests(unittest.TestCase):
