@@ -232,7 +232,7 @@ def _iso(ts: float) -> str:
 
 def timeline_events(session_id: str) -> list[dict]:
     """Archived asides as synthetic timeline events (same shape as
-    transcripts.TurnEvent dicts): a user_text question + assistant_text answer per
+    transcripts.event dicts): a user_text question + assistant_text answer per
     aside, tagged extra.source="btw" so the UI can badge them."""
     out: list[dict] = []
     for e in entries(session_id):
