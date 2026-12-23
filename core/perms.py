@@ -4,51 +4,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from .transcripts import memo_by_file, tail_raw_lines
 
 FOCUS_LOG = Path("/tmp/claude-focus.log")
 
-# Sample line (from existing notify.sh):
+# Sample line (from notify.sh, a Claude Code notification hook):
 # 2026-01-01 12:00:00 CST notify: project=my-project tty=/dev/ttys000 msg=Bash 需要授权
-_LINE_RE = re.compile(
-    r"notify:\s+project=(?P<project>\S+)\s+tty=(?P<tty>\S*)\s+msg=(?P<msg>.+?)\s*$"
-)
+_LINE_RE = re.compile(r"notify:\s+project=\S+\s+tty=(?P<tty>\S*)\s+msg=(?P<msg>.+?)\s*$")
 
 
 @dataclass
 class PermEvent:
-    project: str
-    tty: Optional[str]
     msg: str
-    raw_ts: str
-    epoch: float  # seconds; the log file's mtime, not the line's own time
-
-
-def _parse_line(line: str, fallback_ts: float) -> Optional[PermEvent]:
-    m = _LINE_RE.search(line)
-    if not m:
-        return None
-    return PermEvent(
-        project=m.group("project"),
-        tty=m.group("tty") or None,
-        msg=m.group("msg").strip(),
-        raw_ts=line[: m.start()].strip(),
-        epoch=fallback_ts,
-    )
-
-
-def recent_events(limit: int = 50) -> list[PermEvent]:
-    if not FOCUS_LOG.exists():
-        return []
-    mtime = FOCUS_LOG.stat().st_mtime
-    out: list[PermEvent] = []
-    for line in tail_raw_lines(FOCUS_LOG, limit * 2):
-        ev = _parse_line(line, mtime)
-        if ev:
-            out.append(ev)
-    return out[-limit:]
 
 
 def pending_by_tty() -> dict[str, PermEvent]:
@@ -62,11 +30,8 @@ def pending_by_tty() -> dict[str, PermEvent]:
 
 
 # The board asks on every 2 s refresh, and the log only changes when a toast
-# fires, so the parse is memoized on the log's (mtime, size) — every field,
-# `epoch` included, comes from those bytes and that mtime. `_log` is only the
-# memo's key (recent_events reads FOCUS_LOG), and the result is shared: read-only.
+# fires. The result is shared: read-only.
 @memo_by_file
-def _pending_by_tty(_log: Path) -> dict[str, PermEvent]:
-    return {ev.tty: ev for ev in recent_events(limit=200) if ev.tty}
-
-
+def _pending_by_tty(log: Path) -> dict[str, PermEvent]:
+    hits = filter(None, map(_LINE_RE.search, tail_raw_lines(log, 400)))
+    return {m["tty"]: PermEvent(m["msg"].strip()) for m in list(hits)[-200:] if m["tty"]}

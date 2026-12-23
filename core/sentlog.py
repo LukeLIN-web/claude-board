@@ -58,11 +58,26 @@ def record(session_id: Optional[str], text: str, by: str, ts: Optional[float] = 
         pass
 
 
-def _sent(session_id: str) -> list[dict]:
+class _Sent:
+    """Every line the board sent the session, in the order logged."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def step(self, d: dict) -> None:
+        self.rows.append(d)
+
+    def result(self) -> list[dict]:
+        return list(self.rows)
+
+
+_log = fold_by_file(_Sent)
+
+
+def _sent(session_id: Optional[str]) -> list[dict]:
     try:
-        with _path(session_id).open() as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except (OSError, ValueError):
+        return _log(_path(session_id)) if session_id else []
+    except OSError:
         return []
 
 
@@ -70,7 +85,7 @@ def label(session_id: Optional[str], events: list[dict]) -> list[dict]:
     """`events` with `extra.by` on each typed user row the board sent: each send matches
     the first row of the same text at or after it, in send order. Labelled rows are
     copies, since the events may be a cache's."""
-    sent = sorted(_sent(session_id), key=lambda s: s["ts"]) if session_id else []
+    sent = sorted(_sent(session_id), key=lambda s: s["ts"])
     if not sent:
         return events
     out = list(events)
@@ -91,23 +106,6 @@ def label(session_id: Optional[str], events: list[dict]) -> list[dict]:
 _TIMER_GRACE_S = 600
 
 
-class _Timer:
-    """The session's latest line sent with `every`."""
-
-    def __init__(self) -> None:
-        self.last: Optional[dict] = None
-
-    def step(self, d: dict) -> None:
-        if d.get("every"):
-            self.last = d
-
-    def result(self) -> Optional[dict]:
-        return self.last
-
-
-_timer = fold_by_file(_Timer)
-
-
 def _cadence(every: float) -> str:
     m = max(1, round(every / 60))
     return f"每 {m // 60} 小时" if m % 60 == 0 else f"每 {m} 分钟"
@@ -118,7 +116,7 @@ def loop(w: Window, now: Optional[float] = None) -> Optional[dict]:
     `/loop` gets (transcripts.session_loop): {text, ts, source, cadence, by}. Codex has no
     `/loop`, so a script there is the timer. None once the timer has stopped, which shows
     as a card idle past the timer's next line."""
-    t = _timer(_path(w.session_id)) if w.session_id else None
+    t = next((s for s in reversed(_sent(w.session_id)) if s.get("every")), None)
     if not t:
         return None
     now = time.time() if now is None else now
