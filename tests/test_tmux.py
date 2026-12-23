@@ -772,14 +772,14 @@ class SendTextVerifySubmitTests(unittest.TestCase):
                 self.assertEqual(len(enters), 1)
 
 
-# The /goal panel, captured live on v2.1.295: with no goal set, and over a turn
-# working on one.
-GOAL_PANELS = ("goal_panel_empty.txt", "goal_panel_active.txt")
+# The /goal panel, captured live: with no goal set, over a turn working on one
+# (both v2.1.295), and with the lower-case hints of v2.1.356.
+GOAL_PANELS = ("goal_panel_empty.txt", "goal_panel_active.txt", "goal_panel_lowercase.txt")
 
 
 class GoalPanelTests(unittest.TestCase):
 
-    def test_both_live_panels_are_recognized(self):
+    def test_the_live_panels_are_recognized(self):
         for name in GOAL_PANELS:
             with self.subTest(name):
                 self.assertTrue(tmux.goal_panel_open(fixture_text(name)))
@@ -1517,6 +1517,11 @@ class ComposerHasTailTests(unittest.TestCase):
             "  ↑/↓ to scroll · c to copy · f to fork · Esc to close\n"
         )
         self.assertFalse(self._tail(cap, "/btw hello, just reply ok"))
+
+    def test_a_draft_that_mentions_the_overlays_footer_is_still_stranded(self):
+        cap = ("────────────\n❯ close the dialog on esc to close\n────────────\n"
+               "  ⏵⏵ bypass permissions on\n")
+        self.assertTrue(self._tail(cap, "close the dialog on esc to close"))
 
     def test_collapsed_paste_placeholder_counts_as_our_text(self):
         # Claude collapses a paste past ~1000 chars into a "[Pasted text #N]"

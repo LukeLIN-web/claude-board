@@ -1,0 +1,9 @@
+❯ /goal
+
+  Goal
+
+  No goal set
+  /goal <condition> to set one
+
+  esc to close
+

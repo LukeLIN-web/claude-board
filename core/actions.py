@@ -266,7 +266,7 @@ def create_session(cwd: str, platform: str = "claude", args: list[str] | None = 
 #                   ~/.claude/settings.json doesn't yet carry
 #                   skipDangerousModePermissionPrompt — accepting it writes that.
 # A gate is the whole screen, so both rows must sit at the bottom of the pane
-# (see _gate_rows): a session that only printed them has its composer below them.
+# (see _last_rows): a session that only printed them has its composer below them.
 _GATE_NO = "No, exit"
 _GATES = {
     "trust prompt": "Yes, I trust this folder",
@@ -341,15 +341,15 @@ def _escape_until(pane: str, is_closed, tries: int, settle: float) -> None:
         time.sleep(settle)
 
 
-def _gate_rows(text: str) -> list[str]:
-    """The rows a live startup gate's options occupy: the pane's last three
-    drawn ones — "No, exit", the Yes row, and the footer once it is painted."""
+def _last_rows(text: str) -> list[str]:
+    """The pane's last three drawn rows: where a live dialog has its footer, and a
+    startup gate its options too ("No, exit" and the Yes row)."""
     return [ln for ln in text.splitlines() if ln.strip()][-3:]
 
 
 def gate_up(text: str) -> str:
     """Which startup gate a captured pane shows (a _GATES name); "" for none."""
-    rows = "\n".join(_gate_rows(text))
+    rows = "\n".join(_last_rows(text))
     if _GATE_NO in rows:
         for gate, yes in _GATES.items():
             if yes in rows:
@@ -365,7 +365,7 @@ def _gate_painting(text: str) -> bool:
 def _gate_cursor_label(text: str) -> str:
     """Which gate option the cursor sits on; "" if it isn't on one. The composer
     and every queued message draw "❯ " too, so only the gates' own labels count."""
-    for ln in _gate_rows(text):
+    for ln in _last_rows(text):
         m = _GATE_CURSOR_RE.match(ln)
         if m and (m.group(1) == _GATE_NO or m.group(1) in _GATES.values()):
             return m.group(1)
@@ -531,10 +531,11 @@ _MENU_MARKERS = (
 
 # Footer / instruction chrome around a menu's options: each marker's lead
 # phrase, plus the hints drawn beside them.
-_MENU_HINTS = tuple(phrases[0] for _, phrases in _MENU_MARKERS) + (
+_MENU_HINT_RE = re.compile("|".join(map(re.escape, (
+    *(phrases[0] for _, phrases in _MENU_MARKERS),
     "Ready to submit", "Esc to cancel", "Tab to amend", "ctrl+e to explain",
-    "Enter to set", "to use this session", "↑/↓",
-)
+    "Enter to set", "↑/↓",
+))), re.I)
 
 
 # Top-left / bottom-left corners of a box-drawn panel (square or rounded).
@@ -577,6 +578,9 @@ def _menu_region(text: str) -> str:
     Replies and tool output often quote menu footers (or entire pickers), and a
     draft can too. Both box borders are required so a picker's own ❯ row isn't
     mistaken for an input box.
+
+    "" under the /model dialog: the user opened it, nothing is asking, but since
+    v2.1.356 its footer says "↑/↓ to navigate" like a question's.
     """
     lines = text.splitlines()
     for i in range(len(lines) - 1, 0, -1):
@@ -584,8 +588,9 @@ def _menu_region(text: str) -> str:
             end = next((j for j in range(i + 1, len(lines))
                         if _HRULE_RE.match(lines[j])), None)
             if end is not None:
-                return "\n".join(lines[end + 1:])
-    return text
+                text = "\n".join(lines[end + 1:])
+                break
+    return "" if any(_MODEL_DIALOG_FOOTER in ln for ln in _last_rows(text)) else text
 
 
 def parse_pane_menu(text: str) -> Optional[dict]:
@@ -673,7 +678,7 @@ def parse_pane_menu(text: str) -> Optional[dict]:
         for i in range(run_idx[k] + 1, d_hi):
             ln = lines[i]
             if (_MENU_OPT_RE.match(ln) or _ACTION_ROW_RE.match(ln)
-                    or any(h in ln for h in _MENU_HINTS)):
+                    or _MENU_HINT_RE.search(ln)):
                 continue
             t = ln.replace("\xa0", " ").strip()
             if _meaningful(t):
@@ -961,7 +966,7 @@ _COMPOSER_READY_POLL = 0.5
 # cancel") or, on v2.1.216 with nothing to restore, that cursor row
 # (fixtures/rewind_panel_no_footer.txt). The composer's status line matches none.
 _REWIND_HEADER = "Rewind"
-_REWIND_FOOTER = "Esc to cancel"
+_REWIND_FOOTER = "sc to cancel"  # v2.1.356: "esc to cancel"
 _REWIND_CURRENT_ROW = "❯ (current)"
 
 

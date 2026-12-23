@@ -111,7 +111,121 @@ CAP_CLIPPED = """\
 """
 
 
+# Claude 2.1.356 writes the footer in lower case; the rest of the overlay is as it was.
+CAP_LOWERCASE = CAP_BORDERLESS.replace("Esc to close", "esc to close")
+CAP_LOWERCASE_MIDGEN = CAP_BORDERLESS_MIDGEN.replace("Esc to close", "esc to close")
+
+
+def _side_chat(rows, *, typed="Ask a side question", keys=True, settled=True):
+    """A 2.1.356 side chat as captured: `rows` boxed above an empty composer.
+    keys=False is one the user stepped out of (ctrl+x tab)."""
+    foot = ("ctrl+x tab to type here · /btw to hide" if not keys
+            else "esc to go back · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close" if settled
+            else "esc to stop · ctrl+x x to close")
+    body = [*rows, "─" * 76, f"❯ {typed}" + (" ⏎" if keys else ""), "  " + foot]
+    return "\n".join(["● Done.", "", "╭" + "─" * 76 + "✕─╮",
+                      *(f"│ {row:<76} │" for row in body),
+                      "╰" + "─" * 78 + "╯", "─" * 80, "❯ ", "─" * 80,
+                      "  ⏵⏵ bypass permissions on · ← 2 agents"]) + "\n"
+
+
+CHAT = _side_chat(["❯ write the numbers 1 to 70 in words, one per line, then a blank line,",
+                   "  nothing else", "", "● one", "  two", "", "  three", "↓ 67 more"])
+
+
+class SideChatTests(unittest.TestCase):
+    def test_reads_the_question_and_what_shows_of_the_answer(self):
+        self.assertTrue(btwscreen.overlay_open(CHAT))
+        self.assertEqual(btwscreen.parse_btw_overlay(CHAT), {
+            "question": "write the numbers 1 to 70 in words, one per line, then a blank line, nothing else",
+            "answer": "one\ntwo\nthree"})
+
+    def test_a_page_further_down_has_no_question(self):
+        got = btwscreen.parse_btw_overlay(_side_chat(["  four", "  five", "↑ 7 more · ↓ 72 more"]))
+        self.assertEqual(got, {"question": "", "answer": "four\nfive"})
+
+    def test_the_last_exchange_is_the_one_shown(self):
+        got = btwscreen.parse_btw_overlay(_side_chat(
+            [" write numbers 1   reply with only word", "❯ first?", "", "● one", "",
+             "❯ second?", "", "● │ a │ b │", "  ❯ quoted"]))
+        self.assertEqual(got, {"question": "second?", "answer": "│ a │ b │\n❯ quoted"})
+
+    def test_still_answering_is_pending(self):
+        for rows in (["❯ why?", "", "✻ Answering…"], ["❯ why?", "", "● Because"]):
+            cap = _side_chat(rows, settled=False)
+            self.assertEqual(btwscreen.parse_btw_pending(cap), "why?")
+            self.assertTrue(btwscreen.overlay_open(cap))
+            self.assertIsNone(btwscreen.parse_btw_overlay(cap))
+
+    def test_a_wrapped_footer_still_says_it_is_answering(self):
+        cap = _side_chat(["❯ why?", "", "● Because"], settled=False).replace("esc to stop", f"esc to{' ' * 70}│\n│   stop")
+        self.assertEqual(btwscreen.parse_btw_pending(cap), "why?")
+
+    def test_a_draft_in_its_input_still_has_the_keys(self):
+        self.assertTrue(btwscreen.overlay_open(_side_chat(["❯ why?", "", "● Because"], typed="XYZ ")))
+
+    def test_one_the_user_stepped_out_of_leaves_the_composer_free(self):
+        cap = _side_chat(["❯ why?", "", "● Because"], keys=False)
+        self.assertFalse(btwscreen.overlay_open(cap))
+        self.assertIsNone(btwscreen.parse_btw_overlay(cap))
+
+    def _capture(self, rows, height, at=0, vanish_after=None):
+        """capture_full_btw_answer over a side chat `height` rows tall, first seen
+        at row `at`: (result, keys sent, the row it is left at)."""
+        sent = []
+
+        def cap(_pane):
+            nonlocal at
+            if vanish_after is not None and len(sent) > vanish_after:
+                return {"ok": True, "text": "● Done.\n❯ \n"}
+            below = len(rows) - at - height
+            more = " · ".join(p for p in (at > 0 and f"↑ {at} more", below > 0 and f"↓ {below} more") if p)
+            return {"ok": True, "text": _side_chat(rows[at:at + height] + ([more] if more else []))}
+
+        def keys(_pane, key):
+            nonlocal at
+            sent.append(key)
+            at += {"PageDown": height, "PageUp": -height}.get(key, 0)
+            at = max(0, min(at, len(rows) - height))
+            return {"ok": True}
+
+        with mock.patch.object(btwscreen.tmux, "capture_pane", side_effect=cap), \
+             mock.patch.object(btwscreen.tmux, "send_keys", side_effect=keys), \
+             mock.patch.object(btwscreen.time, "sleep"):
+            return btwscreen.capture_full_btw_answer("%3"), sent, at
+
+    ROWS = ["❯ first?", "", "● a1", "", "❯ second?", "", *(f"  L{i}" for i in range(20))]
+    ROWS[6] = "● L0"
+
+    def test_pages_through_a_tall_answer_and_puts_the_view_back(self):
+        got, sent, at = self._capture(self.ROWS, 7, at=4)
+        self.assertEqual(got, {"question": "second?", "answer": "\n".join(f"L{i}" for i in range(20))})
+        self.assertEqual(set(sent), {"PageUp", "PageDown"})
+        self.assertLessEqual(at, 4)
+
+    def test_captures_the_exchange_in_view_not_a_later_one(self):
+        got, _, _ = self._capture(self.ROWS, 3)
+        self.assertEqual(got, {"question": "first?", "answer": "a1"})
+
+    def test_a_chat_that_fits_needs_no_keys(self):
+        got, sent, _ = self._capture(["❯ why?", "", "● Because"], 3)
+        self.assertEqual((got["answer"], sent), ("Because", []))
+
+    def test_nothing_when_it_closes_on_the_way(self):
+        got, sent, _ = self._capture(self.ROWS, 7, vanish_after=1)
+        self.assertEqual((got, len(sent)), (None, 2))
+
+
 class ParseBtwOverlayTests(unittest.TestCase):
+    def test_a_lower_case_footer(self):
+        self.assertEqual(btwscreen.parse_btw_overlay(CAP_LOWERCASE), btwscreen.parse_btw_overlay(CAP_BORDERLESS))
+        self.assertEqual(btwscreen.parse_btw_pending(CAP_LOWERCASE_MIDGEN), "why run base too?")
+
+    def test_other_panels_that_close_on_esc_are_not_asides(self):
+        for panel in ("  Goal\n\n  No goal set\n\n  /goal <condition> to set one\n\n  esc to close\n",
+                      "  Login method:  Claude account\n\n  ←/→ to switch · esc to close\n"):
+            self.assertFalse(btwscreen.overlay_open("❯ /goal\n\n" + panel))
+
     def test_multi_aside_takes_newest_qa_only(self):
         # Must pair the LAST /btw question with the shown answer, not swallow the
         # whole history.

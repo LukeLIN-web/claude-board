@@ -411,6 +411,11 @@ class SendPromptReadinessTests(unittest.TestCase):
         "  ❯ (current)\n\n\n"
     )
 
+    # 2.1.356, every key hint in lower case.
+    _REWIND_LOWERCASE = _REWIND_HISTORY.replace(
+        "Enter to continue · Esc to cancel",
+        "↑/↓ to navigate · enter to continue · esc to cancel")
+
     def _send(self, *screens):
         with _pane(*screens) as p:
             r = actions.send_prompt(p.card, "hello")
@@ -435,7 +440,8 @@ class SendPromptReadinessTests(unittest.TestCase):
         # ready composer; without a footer, the panel is still the panel.
         for name, panel in (("empty", self._REWIND),
                             ("with checkpoints", self._REWIND_HISTORY),
-                            ("no footer", self._REWIND_NO_FOOTER)):
+                            ("no footer", self._REWIND_NO_FOOTER),
+                            ("lower case", self._REWIND_LOWERCASE)):
             with self.subTest(name):
                 r, p = self._send(panel, panel, self._READY)
                 p.send_keys.assert_any_call("%5", "Escape")
@@ -1046,6 +1052,42 @@ def _pane_dialog(text, pane="%9", ok=True):
          mock.patch.object(actions.tmux, "capture_pane",
                            return_value={"ok": ok, "text": text}):
         return actions.pane_dialog("/dev/pts/9")
+
+
+# Both as 2.1.356 draws them.
+_MODEL_DIALOG_2_1_356 = """\
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+  ❯ 2.  Haiku 5.5 ✔            Fastest for quick answers
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+"""
+_PERMISSION_2_1_356 = """\
+ Bash command
+ Create empty file probe_file.txt
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+"""
+
+
+class LowerCaseHintTests(unittest.TestCase):
+    def test_the_footer_is_not_the_last_options_detail(self):
+        self.assertEqual(actions.parse_pane_menu(_PERMISSION_2_1_356)["options"],
+                         [{"num": 1, "label": "Yes"}, {"num": 2, "label": "No"}])
+
+    def test_the_model_dialog_asks_nothing(self):
+        self.assertIsNone(actions.parse_pane_menu(_MODEL_DIALOG_2_1_356))
+        self.assertFalse(actions._menu_markers_present(_MODEL_DIALOG_2_1_356))
+
+    def test_a_quoted_model_dialog_does_not_hide_a_prompt(self):
+        quoted = "● Bash(cat model.txt)\n" + _MODEL_DIALOG_2_1_356 + _PERMISSION_2_1_356
+        self.assertTrue(actions._menu_markers_present(quoted))
 
 
 class PaneMenuActiveTests(unittest.TestCase):
