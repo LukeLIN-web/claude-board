@@ -23,23 +23,11 @@ STATIC_DIR = HERE / "static"
 
 # ---------- shared in-memory state ----------
 
-# What in a snapshot moves on every tick by itself. Each is left out of the
-# watcher's decision to broadcast, or it would re-send the whole board every 2s
-# with nothing on it having changed:
-#   ts                    when the snapshot was built; the page never shows it.
-#   windows[].idle_seconds, windows[].elapsed_s
-#                         a card's idle time and a running hmz run's clock, in
-#                         seconds as of the snapshot. The page shows each one
-#                         advanced by its own clock since the snapshot arrived
-#                         (liveSeconds in static/index.html), so a quiet card
-#                         goes "3m ago", "4m ago"… without a push.
-# Everything else counts, whatever it is called. So a value that grows with the
-# clock must not be written into a card's text — "空闲 12m" in a reason would
-# re-send the board once a minute per quiet card, every second for a fresh one —
-# but go out as seconds in one of the fields above, the text holding a marker
-# where the page puts it in (patrol.IDLE, hmz.ELAPSED). What the time decides
-# stays on the server and does push: a card turning completed, stalled or
-# closeable changes its triage, and the header counts with it.
+# What in a snapshot moves on every tick by itself, so is left out of the watcher's
+# decision to broadcast: the build time, and the seconds the page advances on its
+# own clock (liveSeconds in static/index.html). A value that grows with the clock
+# goes out in one of these fields, never inside a card's text, where the text
+# holds a marker for it instead (patrol.IDLE, hmz.ELAPSED).
 _TICKING_SNAPSHOT = frozenset({"ts"})
 _TICKING_CARD = frozenset({"idle_seconds", "elapsed_s"})
 
@@ -47,30 +35,18 @@ _TICKING_CARD = frozenset({"idle_seconds", "elapsed_s"})
 class State:
     def __init__(self) -> None:
         self.last_snapshot: dict = {"windows": [], "counts": {}, "ts": 0}
-        # The local half of the snapshot above, served verbatim to a peer board
-        # asking what *this* host is running (see api_windows). Kept rather than
-        # recomputed: an aggregating peer polls every 2s, and enrichment walks
-        # transcripts and scrapes panes.
+        # The local half of the snapshot above, which a peer board polls (see api_windows).
         self.last_local_snapshot: dict = {"windows": [], "counts": {}, "ts": 0}
         self.last_signature: str = ""
         self.subscribers: set[asyncio.Queue] = set()
 
     def diff_signature(self, snap: dict) -> str:
         """Everything the page can draw from `snap`, as one string the watcher
-        compares with the last one it broadcast.
-
-        The whole snapshot rather than a list of the fields that matter: that
-        list was kept by hand, and every field nobody remembered to add to it —
-        the triage and its reason, the permission message, the current task,
-        background tasks, the header counts — reached the page only once
-        something that was on it changed too (a busy session going quiet sat on
-        "working" until then). Only the ticking values above are left out, so a
-        new field pushes when it changes without anyone listing it here."""
+        compares with the last one it broadcast. All of it but the ticking values,
+        so a new field pushes when it changes without anyone listing it here."""
         view = {k: v for k, v in snap.items() if k not in _TICKING_SNAPSHOT}
         view["windows"] = [{k: v for k, v in w.items() if k not in _TICKING_CARD}
                            for w in snap["windows"]]
-        # Sorted keys: the same content always reads the same, whatever order
-        # the enrichment happened to set a card's fields in.
         return json.dumps(view, sort_keys=True)
 
 
@@ -78,8 +54,7 @@ state = State()
 
 # The longest the event stream goes without sending anything. Each heartbeat
 # says how old the snapshot is: a board stuck mid-refresh (a subprocess waiting
-# on a slow disk, say) still answers every request and keeps the stream open,
-# so without it the page would go on showing the last cards as current.
+# on a slow disk, say) still keeps the stream open.
 HEARTBEAT_S = 5.0
 
 
@@ -91,39 +66,23 @@ def _snapshot_age(snap: dict) -> float:
     return round(max(0.0, time.time() - ts / 1000), 1) if ts else 0.0
 
 
-# Model labels read off a session's welcome banner, keyed by (pid, session id).
-# The transcript is the primary source (it records what actually answered), but
-# it only names a model on assistant rows: from a /clear — or a launch — until
-# the session's next reply there is nothing in it to read, and the card's model
-# readout would go blank on exactly the idle sessions you are deciding what to
-# send next. The banner covers that gap, at the price of a capture-pane, which
-# this cache keeps off the 2s poll: a banner never changes within one session id,
-# and /clear starts a new one, so the next banner is picked up on its own.
+# Model labels read off a session's welcome banner, keyed by (pid, session id):
+# (label, when read). The transcript names a model only on assistant rows, so from
+# a launch or a /clear until the next reply the banner is all there is. It never
+# changes within one session id, and /clear starts a new one.
 _banner_models: dict[tuple[int, str], tuple[str, float]] = {}
-# A miss is cached too — a session whose banner has scrolled away must not be
-# re-scraped every tick — but only for a while: a pane caught mid-launch, before
-# the banner is painted, has to get a second look or the card stays blank until
-# the session first replies.
+# A miss is cached too, but only for this long: the pane may have been caught
+# mid-launch, before the banner is painted.
 _BANNER_RETRY = 30.0
 
 
 def _banner_model(w: dict) -> str:
-    """The model `w`'s session prints in its welcome banner ("" if unreadable).
-
-    Read from the live pane, so it only answers for a session still running in
-    one; a dead or tmux-less window keeps its blank readout rather than borrowing
-    a label from somewhere else.
-    """
-    pid = w.get("pid")
-    if not isinstance(pid, int) or not w.get("alive") or not w.get("tty"):
+    """The model `w`'s session prints in its welcome banner, "" if unreadable.
+    A `.slock` agent sub-session (hidden) runs on its parent's tty, so the banner
+    there is the parent's, and often another model."""
+    if not w["alive"] or not w["tty"] or w["hidden"]:
         return ""
-    # A `.slock` agent sub-session runs on its parent's tty, so the banner in
-    # that pane is the parent's — and a sub-agent is routinely on a different
-    # model. Its own transcript answers for it a turn later; until then the card
-    # says nothing rather than the window above it.
-    if w.get("hidden"):
-        return ""
-    key = (pid, w.get("session_id") or "")
+    key = (w["pid"], w["session_id"])
     hit = _banner_models.get(key)
     if hit and (hit[0] or time.time() - hit[1] < _BANNER_RETRY):
         return hit[0]
@@ -135,176 +94,147 @@ def _banner_model(w: dict) -> str:
     return label
 
 
+def _queued(w: dict) -> list[dict]:
+    """Prompts waiting for a working session: those the board sent (reconciled
+    against the transcript), then those typed at the terminal, scraped from the pane."""
+    if w["status"] == "idle":
+        promptqueue.clear(w["pid"])  # a queue can't outlive an idle session
+    # Hidden `.slock` sub-sessions never write a status, so alive has to do.
+    if not (w["status"] == "busy" or (w["hidden"] and w["alive"])):
+        return []
+    dash = promptqueue.pending(w["pid"], w["transcript_path"])
+    queued = [{"text": t, "source": "dashboard"} for t in dash]
+    seen = {promptqueue.norm(t) for t in dash}
+    try:
+        for t in actions.get_pane_queue(w["tty"]):
+            nt = promptqueue.norm(t)
+            if nt and nt not in seen:
+                seen.add(nt)
+                queued.append({"text": t, "source": "tui"})
+    except Exception:
+        pass  # scrape failures degrade to dashboard-only
+    return queued
+
+
+def _aside(w: dict) -> dict | None:
+    """The session's latest /btw aside. Asides never reach the transcript: the
+    overlay is scraped off the pane while it is up and kept in btwlog's archive."""
+    sid = w["session_id"]
+    if not sid:
+        return None
+    # Set while the answer is still generating, when nothing is archived yet.
+    question = btwcapture.maybe_capture(w["tty"], sid) if w["tty"] else None
+    if question is not None:
+        return {"question": question, "answer": "", "pending": True}
+    return btwlog.latest(sid)
+
+
+def _claude_card(w: dict, permission: perms.PermEvent | None) -> None:
+    """Add to `w`, a Claude window's dict, what its card shows from the transcript
+    and the pane. Codex's and hmz's arrive with theirs (codex_window_dicts,
+    hmz_window_dicts)."""
+    w["permission_msg"] = permission.msg if permission else None
+    tp = w["transcript_path"]
+    if tp:
+        if not w["name"]:
+            first = history._extract_first_user_text(Path(tp))
+            if first:
+                w["first_input"] = first[:100]
+        w["current_task"] = transcripts.current_task_hint(tp)
+        # The model that last *answered*: a switch shows once a reply came from it.
+        w["model"] = transcripts.current_model(tp)
+        act = transcripts.session_activity(tp)
+        w["skills_used"], w["memory_ops"] = act["skills_used"], act["memory_ops"]
+        # From the process's start: work launched before a /clear is still
+        # out, in the transcripts the session cleared out of.
+        w["background_tasks"] = transcripts.extract_background_tasks(tp, w["started_at"] / 1000)
+        w["loop"] = transcripts.session_loop(tp)
+    else:
+        w.update(current_task=None, model="", skills_used=[], memory_ops=[],
+                 background_tasks=[], loop=None)
+    w["model_label"] = transcripts.pretty_model(w["model"])
+    w["model_source"] = "transcript" if w["model"] else ""
+    if not w["model_label"]:
+        banner = _banner_model(w)
+        if banner:
+            w["model_label"] = banner
+            w["model_source"] = "banner"
+    # Claude reports waitingFor="dialog open" for ANY open overlay, the /goal
+    # panel included, which blocks nothing. Only a picker seen in the pane earns
+    # the waiting card (Quick Approve types "1" into the input box otherwise); a
+    # pane that can't be read (no tmux) keeps it.
+    if w["status"] == "waiting" and w["waiting_for"] == "dialog open":
+        dlg = actions.pane_dialog(w["tty"])
+        if dlg is not None and not dlg["menu"]:
+            w["status"] = "busy"
+            w["waiting_for"] = None
+        elif dlg is not None and dlg["gate"]:
+            # A startup gate has its own route (actions.answer_gate) and question.
+            w["waiting_for"] = dlg["gate"]
+    # After background_tasks: that list is how patrol tells a session waiting on
+    # background work from one waiting on a person.
+    w.update(patrol.classify(w))
+    w["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
+        w["session_id"], transcripts.timeline(tp, limit=2000)))
+                         if tp and w["triage"] in ("completed", "closeable") else "")
+    w["queued"] = _queued(w)
+    # The you-should-know plugin's suggestion, up only while it is above the input box.
+    w["tip"] = actions.get_pane_tip(w["tty"]) if w["alive"] else None
+    w["btw"] = _aside(w)
+
+
 def _local_snapshot() -> dict:
     """This host's own cards, fully enriched. No peer traffic happens here."""
     snap = sessions.snapshot()
-    perm_by_tty = perms.pending_by_tty()
-    # Live Codex sessions arrive pre-enriched (codex transcripts have a different
-    # shape than Claude's, so they can't go through the loop below). Shell-process
-    # counts are platform-agnostic, so we fold their pids into the single ps walk.
+    permissions = perms.pending_by_tty()
     groups = (snap["windows"], codex.codex_window_dicts(), hmz.hmz_window_dicts())
-
-    def pids(ws: list[dict]) -> list[int]:
-        return [w["pid"] for w in ws if isinstance(w.get("pid"), int)]
-
     # Passive helpers belong to their parent workflow. Only suppress cards;
     # discovery, history and session-id lookup still include these sessions.
-    passive = tmux.passive_ttys({w["pid"]: w.get("tty") for ws in groups for w in ws
-                                 if isinstance(w.get("pid"), int)})
-    snap["windows"], codex_windows, hmz_windows = (
-        [w for w in ws if w.get("tty") not in passive] for ws in groups)
-    every = snap["windows"] + codex_windows + hmz_windows
-    shell_counts = sessions.shell_descendant_counts(pids(every))
-    for w in every:
-        w["shell_proc_count"] = shell_counts.get(w.get("pid"), 0)
-    mount_hung = sessions.mount_hung(pids(every))
-    for cw in codex_windows:
+    passive = tmux.passive_ttys({w["pid"]: w["tty"] for ws in groups for w in ws})
+    claude_cards, codex_cards, hmz_cards = (
+        [w for w in ws if w["tty"] not in passive] for ws in groups)
+    cards = claude_cards + codex_cards + hmz_cards
+    pids = [w["pid"] for w in cards]
+    shell_counts = sessions.shell_descendant_counts(pids)
+    mount_hung = sessions.mount_hung(pids)
+    for w in codex_cards:
         # Codex's status line names the model + effort the session is on right
         # now, a /model pick included; the rollout label it arrives with only
         # says what the last turn ran on.
-        live = actions.codex_pane_model(cw.get("tty"))
+        live = actions.codex_pane_model(w["tty"])
         if live:
-            cw["model_label"] = live
-            cw["model_source"] = "pane"
-    for w in snap["windows"]:
-        ev = perm_by_tty.get(w.get("tty"))
-        w["permission_msg"] = ev.msg if ev else None
-        tp = w.get("transcript_path")
-        if tp:
-            if not w.get("name"):
-                first = history._extract_first_user_text(Path(tp))
-                if first:
-                    w["first_input"] = first[:100]
-            w["current_task"] = transcripts.current_task_hint(tp)
-            # The model that last *answered* — a board-driven switch only shows up
-            # here once the session replies on the new model, which is the point:
-            # the card can't claim a switch the session never actually made.
-            w["model"] = transcripts.current_model(tp)
-            act = transcripts.session_activity(tp)
-            w["skills_used"], w["memory_ops"] = act["skills_used"], act["memory_ops"]
-            # From the process's start: work launched before a /clear is still
-            # out, in the transcripts the session cleared out of.
-            w["background_tasks"] = transcripts.extract_background_tasks(
-                tp, (w.get("started_at") or 0) / 1000)
-            # A looping prompt is the one background thing a card can't show any
-            # other way: it leaves no shell and no task row, so an unmarked card
-            # just looks like a session talking to itself every half hour.
-            w["loop"] = transcripts.session_loop(tp)
-        else:
-            w.update(current_task=None, model="", skills_used=[], memory_ops=[],
-                     background_tasks=[], loop=None)
-        w["model_label"] = transcripts.pretty_model(w["model"])
-        w["model_source"] = "transcript" if w["model"] else ""
-        if not w["model_label"]:
-            banner = _banner_model(w)
-            if banner:
-                w["model_label"] = banner
-                w["model_source"] = "banner"
-        # Claude reports waitingFor="dialog open" for ANY open overlay — the
-        # /goal panel included, which has nothing to answer and doesn't block
-        # the agent. Only a verifiable picker in the pane earns the waiting
-        # card (Quick Approve types "1" into the input box otherwise); when
-        # the pane shows none, treat the session as busy. An unverifiable
-        # pane (no tmux) keeps the conservative waiting card.
-        if w.get("status") == "waiting" and w.get("waiting_for") == "dialog open":
-            dlg = actions.pane_dialog(w.get("tty"))
-            if dlg is not None and not dlg["menu"]:
-                w["status"] = "busy"
-                w["waiting_for"] = None
-            elif dlg is not None and dlg["gate"]:
-                # Name the dialog rather than leave the card on "dialog open":
-                # a startup gate is answered by its own route (see
-                # actions.answer_gate), and its card asks its own question.
-                w["waiting_for"] = dlg["gate"]
-        # After background_tasks, not before: that list is how patrol tells a
-        # session waiting on background work from one waiting on a person.
-        w.update(patrol.classify(w))
-        w["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
-            w.get("session_id"), transcripts.timeline(tp, limit=2000)))
-                             if tp and w["triage"] in ("completed", "closeable") else "")
-        # Queued prompts: reliable dashboard-sent items (reconciled against the
-        # transcript) plus best-effort TUI-typed items scraped from the pane.
-        # A queue only exists while the session is working, which also bounds
-        # the extra capture. Real windows report "busy"; hidden `.slock` agent
-        # sub-sessions never write a status field (it normalizes to "unknown"),
-        # so gate those on being alive instead — their pid+tty still back both
-        # the tracker and the pane scrape.
-        pid = w.get("pid")
-        status = w.get("status")
-        if status == "idle" and isinstance(pid, int):
-            promptqueue.clear(pid)  # a queue can't outlive an idle session
-        if isinstance(pid, int) and (status == "busy" or (w.get("hidden") and w.get("alive"))):
-            dash = promptqueue.pending(pid, tp)
-            queued = [{"text": t, "source": "dashboard"} for t in dash]
-            seen = {promptqueue.norm(t) for t in dash}
-            try:
-                for t in actions.get_pane_queue(w.get("tty")):
-                    nt = promptqueue.norm(t)
-                    if nt and nt not in seen:
-                        seen.add(nt)
-                        queued.append({"text": t, "source": "tui"})
-            except Exception:
-                pass  # scrape failures degrade to dashboard-only
-            w["queued"] = queued
-        else:
-            w["queued"] = []
-        # The you-should-know plugin's suggestion lives only above the input
-        # box, so the card shows it while it is up there and not after.
-        w["tip"] = actions.get_pane_tip(w.get("tty")) if w.get("alive") else None
-        # /btw asides never reach the transcript, so scrape the ephemeral overlay
-        # from the pane (best-effort, only while it is on-screen) and latch it to
-        # disk. The overlay can be open whether the session is busy or idle, so
-        # this isn't gated on the queue's condition. w["btw"] shows the latest archived aside
-        # and persists after the overlay is dismissed.
-        sid = w.get("session_id")
-        pending_q = None
-        if isinstance(pid, int) and w.get("tty") and sid:
-            # A long answer only shows a slice in the overlay window; recovering the
-            # rest means scrolling the pane, so this gates on a cheap top-slice
-            # scrape and does the slow scroll-stitch off-thread (core.btwcapture).
-            pending_q = btwcapture.maybe_capture(w["tty"], sid)
-        w["btw"] = btwlog.latest(sid) if sid else None
-        if pending_q is not None:
-            # An aside whose answer is still generating: show it live so /btw
-            # never looks dead while it works (nothing is archived yet).
-            w["btw"] = {"question": pending_q, "answer": "", "pending": True}
-    # Over every platform's card, after each has its own triage: a process tree
-    # asleep on a hung network mount can't move whatever its transcript says.
-    for w in every:
-        stuck = mount_hung.get(w.get("pid"))
+            w["model_label"] = live
+            w["model_source"] = "pane"
+    for w in claude_cards:
+        _claude_card(w, permissions.get(w["tty"]))
+    for key in _banner_models.keys() - {(w["pid"], w["session_id"]) for w in claude_cards}:
+        del _banner_models[key]
+    label = peers.local_label()
+    for w in cards:
+        w["shell_proc_count"] = shell_counts.get(w["pid"], 0)
+        # After each card's own triage: a process tree asleep on a hung network
+        # mount can't move whatever its transcript says.
+        stuck = mount_hung.get(w["pid"])
         if stuck:
             w.update(patrol.classify_mount_hung(stuck))
-    # Drop cached banners for pids that are gone, so the cache tracks the board
-    # instead of growing an entry per session for the life of the process.
-    live = {w.get("pid") for w in snap["windows"]}
-    for key in [k for k in _banner_models if k[0] not in live]:
-        del _banner_models[key]
-    # Merge live Codex and hmz windows in, then address every card. `key` — not pid — is
-    # what the UI and the action routes carry: once a peer host's cards sit in
-    # the same list, pids alone collide (see core/peers.py).
-    snap["windows"].extend(codex_windows + hmz_windows)
-    label = peers.local_label()
-    for w in snap["windows"]:
+        # `key`, not pid, is what the UI and the action routes carry: pids alone
+        # collide once a peer's cards sit in the same list (see core/peers.py).
         w["host"] = label
-        w["key"] = str(w.get("pid"))
+        w["key"] = str(w["pid"])
+    snap["windows"] = cards
     snap["host"] = label
     snap["gpus"] = gpus.local(label)
-    # Capability flag for the UI to gate the tmux-backed controls. `available()`
-    # is cached, so this does not spawn a tmux subprocess on every 2s poll.
+    # The UI gates the tmux-backed controls on this.
     snap["tmux_available"] = tmux.available()
     _finalize_snapshot(snap)
     return snap
 
 
 def _finalize_snapshot(snap: dict) -> None:
-    """Recompute the header counts over every visible (non-hidden) window, put
-    the cards in display order and name the card behind each GPU process. Counts go by `triage`, not the raw `status`:
-    the header chips filter cards on triage, so a session stuck at status=busy
-    but idle past the threshold (triage=completed) must land in the idle tally —
-    otherwise it inflates "busy" yet vanishes when you click the busy filter.
-
-    Run over the merged list too, so a peer's cards are counted and ordered
-    beside the local ones instead of being appended after them."""
+    """Count the visible (non-hidden) cards for the header, put the cards in
+    display order and name the card behind each GPU process. Counts go by
+    `triage`, not the raw `status`, since that is what the header chips filter on.
+    Run again over the list merged with the peers' cards."""
     visible = [w for w in snap["windows"] if not w.get("hidden")]
     busy = [w for w in visible if w.get("triage") == "working"]
     # Waiting on a person: a prompt to approve, or a question to answer.
@@ -359,11 +289,8 @@ async def _watcher() -> None:
     """Poll sessions every 2s; broadcast deltas to SSE subscribers."""
     while True:
         try:
-            # Off the event loop: building a snapshot parses transcripts and
-            # runs tmux/ps subprocesses, and doing that on the loop stalls every
-            # SSE stream and request (the login page included) for as long as
-            # it takes. Comparing and broadcasting stay here, on the loop that
-            # owns the subscriber queues.
+            # Off the event loop: this parses transcripts and runs tmux and ps,
+            # which would stall every stream and request.
             snap = await asyncio.to_thread(_enriched_snapshot)
             sig = state.diff_signature(snap)
             state.last_snapshot = snap
@@ -374,9 +301,8 @@ async def _watcher() -> None:
                     try:
                         q.put_nowait(payload)
                     except asyncio.QueueFull:
-                        # Each event is a complete snapshot. A slow reader only
-                        # needs the latest one, and must stay subscribed: dropping
-                        # it here leaves a live heartbeat stream with frozen cards.
+                        # A slow reader only needs the latest snapshot. Dropping it
+                        # instead would leave a live heartbeat stream with frozen cards.
                         q.get_nowait()
                         q.put_nowait(payload)
         except Exception as e:
@@ -397,12 +323,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Claude Fleet", lifespan=lifespan)
 
-# The password gate, if .env.local sets FLEET_AUTH_PASSWORD. This registers the
-# login routes and wraps the whole ASGI app, so every route below — and every
-# route added later — is behind it by construction. See core/auth.py for why
-# there is no loopback exemption. With no password set it is a pass-through and
-# the board behaves exactly as it always has on 127.0.0.1; scripts/cf-tunnel.sh
-# is the piece that refuses to publish an ungated board.
+# The password gate, if FLEET_AUTH_PASSWORD is set, a pass-through otherwise. It
+# wraps the whole ASGI app, so every route is behind it by construction.
 auth.install(app)
 
 
@@ -412,18 +334,13 @@ auth.install(app)
 def index() -> HTMLResponse:
     html = (STATIC_DIR / "index.html").read_text()
     html = _apply_instance_label(html)
-    # The UI is a single hand-edited HTML file with no asset versioning, so tell
-    # the browser to always revalidate — otherwise a stale cached copy hides new
-    # features (e.g. the permission / question controls) until a hard refresh.
+    # The page has no asset versioning, so the browser must always revalidate.
     return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
 
 
 def _apply_instance_label(html: str) -> str:
-    """Stamp a per-host label into the tab title and header so multiple
-    dashboards are tellable apart. Defaults to the host IP's last octet
-    (e.g. "60"); CLAUDE_FLEET_LABEL overrides it. No label resolved ⇒ HTML is
-    returned unchanged. Same label the cards carry as `host` (core/peers.py), so
-    the header badge and a local card's badge always agree."""
+    """Stamp this host's label, the one its cards carry as `host`, into the tab
+    title and header, so multiple dashboards are tellable apart."""
     label = peers.local_label()
     if not label:
         return html
@@ -441,20 +358,13 @@ def _apply_instance_label(html: str) -> str:
 
 @app.get("/api/windows")
 def api_windows(request: Request, response: Response) -> dict:
-    # A peer board asking what *this* host is running gets the local half only.
-    # Without this, two boards configured as each other's peer would each serve
-    # the other its own cards back and the page would show every session twice.
-    # Built here only until the watcher has built one (ts 0) — not whenever the
-    # list is empty, which on a host with no sessions is every poll.
+    # A peer board gets the local half only, or two boards that peer with each
+    # other would each serve the other its own cards back. One reading this board
+    # as its upstream (peers.VIEW_HEADER) gets the direct peers' cards too.
     #
-    # Both answers say how old the snapshot is (see HEARTBEAT_S). A peer gets it
-    # in the body, which it parses (peers._poll_once); the page in a header,
-    # because it skips a body identical to the one it last drew
-    # (_applySnapshotText) and a field that grows by the second would make
-    # every poll a redraw.
-    #
-    # A board reading this one as its upstream (peers.VIEW_HEADER) gets the
-    # fleet instead: the local half plus the direct peers' cards.
+    # Both answers say how old the snapshot is (see HEARTBEAT_S): a peer's in the
+    # body, the page's in a header, because the page skips a body identical to the
+    # one it last drew (_applySnapshotText).
     if request.headers.get(peers.PEER_HEADER):
         peers.note_polled_by(request.headers.get(peers.FROM_HEADER) or "")
         if not state.last_local_snapshot["ts"]:
@@ -502,11 +412,7 @@ def _claude_panels(tp: str) -> dict:
         "skill_contents": act["skill_contents"],
         "memory_ops": act["memory_ops"],
         "plan_history": transcripts.extract_plan_history(tp),
-        # The session's standing goal, pinned above the timeline so it stays put
-        # while the events that stated it scroll away.
         "goal": transcripts.session_goal(tp),
-        # The /loop prompt this session keeps re-running, pinned for the same
-        # reason — and because it explains turns arriving that nobody just sent.
         "loop": transcripts.session_loop(tp),
         # How full the session's context is, as of its latest reply.
         "context": {"used": used, "window": sessions.claude_context_window()} if used else None,
@@ -585,20 +491,20 @@ def api_focus(key: str) -> dict:
         else {"ok": False, "error": "no tty available for this pid"}))
 
 
-def _on_host(body: BaseModel, path: str, local: Callable[[], dict]) -> dict:
-    """Run a route that names a `host` on the board that runs that host
-    (peers.forward_host). Anything else — empty, or this host's own label — runs here."""
+class HostBody(BaseModel):
+    host: str = ""  # which board runs it: a configured peer's label; anything else is this one
+
+
+def _on_host(body: HostBody, path: str, local: Callable[[], dict]) -> dict:
+    """Run a route on the board its body names."""
     if peers.is_peer(body.host):
         return peers.forward_host(body.host, path, body.model_dump())
     return local()
 
 
-class CreateBody(BaseModel):
-    cwd: str
+class CreateBody(HostBody):
+    cwd: str  # in `host`'s paths
     platform: str = "claude"  # "claude" | "codex" | "hmz"
-    # Which board runs the spawn. Empty (or this host's own label) means here;
-    # a configured peer label spawns on that machine, in that machine's paths.
-    host: str = ""
     # More arguments for the claude command line (platform "claude" only), e.g.
     # ["--autocompact", "180000"] for a card that should compact sooner.
     args: list[str] = []
@@ -622,9 +528,8 @@ def api_window_create(body: CreateBody) -> dict:
     return _on_host(body, "/api/windows/create", create)
 
 
-class SpawnDirsBody(BaseModel):
+class SpawnDirsBody(HostBody):
     paths: list[str]
-    host: str = ""
 
 
 @app.post("/api/spawn-dirs")
@@ -639,8 +544,7 @@ def api_spawn_dirs(body: SpawnDirsBody) -> dict:
         if sessions._cwd_visible(p) and os.path.isdir(os.path.expanduser(p))]})
 
 
-class UsageBody(BaseModel):
-    host: str = ""
+class UsageBody(HostBody):
     cli: str = "claude"
 
 
@@ -657,9 +561,8 @@ def _send_recorded(w, pid: int, text: str, by: str = "web", every: float = 0) ->
     sent from the dashboard — what the card's Queued list is built from
     (promptqueue) — and for whom (sentlog)."""
     text = actions.prompt_text(text)
-    # Stamp the send time before the keystrokes: send_prompt types, verifies the
-    # composer and verifies the submit, which takes long enough that Claude's own
-    # transcript row for the prompt can predate a post-send stamp (see record_sent).
+    # Before the keystrokes: Claude's transcript row for the prompt can predate a
+    # stamp taken once send_prompt has verified the submit (see record_sent).
     sent_at = time.time()
     r = actions.send_prompt(w, text)
     if r.get("ok"):
@@ -758,11 +661,7 @@ def api_btw_dismiss(key: str, body: BtwDismissBody) -> dict:
 
 @app.get("/api/locate/{session_id}")
 def api_locate(session_id: str) -> dict:
-    """Reverse lookup: session id (or unique >=8-char prefix) → tmux pane.
-
-    External tools that hold a session id — overseer skills, scripts, humans
-    reading a transcript filename — use this to find where the session lives
-    instead of reverse-engineering pane contents."""
+    """Reverse lookup for external tools: session id (or unique >=8-char prefix) → tmux pane."""
     w = sessions.find_window_by_session(session_id)
     if not w:
         raise HTTPException(404, "no session matches that id")

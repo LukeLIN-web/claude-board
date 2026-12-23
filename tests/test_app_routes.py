@@ -72,6 +72,11 @@ def _snapshot(windows=(), codex=(), **overrides):
         yield types.SimpleNamespace(**stubs)
 
 
+def _card(**over) -> dict:
+    """A live, idle Claude card as sessions.snapshot lists it; override any field."""
+    return {**make_window(name="w").to_dict(), "idle_seconds": 0, **over}
+
+
 class RequestModelTests(unittest.TestCase):
     def test_create_body_requires_cwd(self):
         with self.assertRaises(pydantic.ValidationError):
@@ -441,10 +446,7 @@ class CardModelTests(unittest.TestCase):
 
     @staticmethod
     def _win(**over):
-        # A live, visible session with a transcript; each test changes what it is about.
-        return {"pid": 1, "status": "idle", "hidden": False, "alive": True,
-                "tty": "pts/1", "transcript_path": "/t.jsonl", "cwd": "/x",
-                "name": "s", "updated_at": 0, **over}
+        return _card(**{"transcript_path": "/t.jsonl", **over})
 
     def _run(self, win, model="claude-fable-5", banner=""):
         with _snapshot([win], current_model=model, pane_model=banner):
@@ -550,17 +552,13 @@ class HiddenAgentQueueTests(unittest.TestCase):
             return appmod._enriched_snapshot()
 
     def test_queue_renders_for_hidden_agent_without_busy_status(self):
-        win = {"pid": 4163977, "status": "unknown", "hidden": True, "alive": True,
-               "tty": "pts/14", "transcript_path": None, "name": "agent", "cwd": "/x",
-               "updated_at": 0}
+        win = _card(status="unknown", hidden=True)
         out = self._run(win)
         self.assertEqual(out["windows"][0]["queued"],
                          [{"text": "/btw", "source": "dashboard"}])
 
     def test_dead_hidden_agent_has_no_queue(self):
-        win = {"pid": 4163977, "status": "unknown", "hidden": True, "alive": False,
-               "tty": None, "transcript_path": None, "name": "agent", "cwd": "/x",
-               "updated_at": 0}
+        win = _card(status="unknown", hidden=True, alive=False, tty=None)
         out = self._run(win)
         self.assertEqual(out["windows"][0]["queued"], [])
 
@@ -663,10 +661,8 @@ class QuietBoardTests(unittest.TestCase):
         self.done, self.stuck = write_jsonl([done]), write_jsonl([stuck])
 
     def _card(self, pid, transcript, idle, status="idle"):
-        return {"pid": pid, "status": status, "waiting_for": None, "hidden": False,
-                "alive": True, "tty": f"/dev/pts/{pid}", "transcript_path": str(transcript),
-                "name": f"w{pid}", "cwd": "/x", "session_id": "", "updated_at": 1_000,
-                "idle_seconds": idle}
+        return _card(pid=pid, status=status, tty=f"/dev/pts/{pid}",
+                     transcript_path=str(transcript), idle_seconds=idle)
 
     def _tick(self, *cards):
         with _snapshot(cards):
@@ -763,14 +759,10 @@ class MountHungCardTests(unittest.TestCase):
         busy = write_jsonl([{"type": "assistant", "timestamp": "2026-10-29T16:00:00Z",
                              "message": {"role": "assistant", "stop_reason": "tool_use",
                                          "content": [{"type": "tool_use", "name": "Bash", "input": {}}]}}])
-        claude = {"pid": 1, "status": "busy", "waiting_for": None, "hidden": False,
-                  "alive": True, "tty": "/dev/pts/1", "transcript_path": str(busy),
-                  "name": "w1", "cwd": "/x", "session_id": "", "updated_at": 1_000,
-                  "idle_seconds": 0}
-        healthy = {**claude, "pid": 2, "tty": "/dev/pts/2", "name": "w2"}
-        codex = {"pid": 7, "platform": "codex", "status": "busy", "hidden": False,
-                 "alive": True, "tty": "pts/7", "cwd": "/x", "name": None,
-                 "updated_at": 0, "triage": "working", "triage_reason": "正在工作"}
+        claude = _card(pid=1, status="busy", tty="/dev/pts/1", transcript_path=str(busy))
+        healthy = {**claude, "pid": 2, "tty": "/dev/pts/2"}
+        codex = _card(pid=7, platform="codex", status="busy", tty="/dev/pts/7",
+                      triage="working", triage_reason="正在工作")
         stuck = [(time.time() - 3600, "bash /shared/x/log_event.sh", "NFS")]
         with _snapshot([claude, healthy], codex=[codex], mount_hung={1: stuck, 7: stuck}):
             snap = appmod._enriched_snapshot()
@@ -791,10 +783,7 @@ class StaleDialogOpenTests(unittest.TestCase):
     the header; a verifiable picker in the pane keeps the normal behavior."""
 
     def _run(self, dialog):
-        win = {"pid": 100, "status": "waiting", "waiting_for": "dialog open",
-               "hidden": False, "alive": True, "tty": "/dev/pts/9",
-               "transcript_path": None, "name": "w", "cwd": "/x",
-               "updated_at": int(time.time() * 1000), "idle_seconds": 0}
+        win = _card(status="waiting", waiting_for="dialog open")
         with _snapshot([win], pane_dialog=dialog):
             return appmod._enriched_snapshot()["windows"][0]
 
@@ -830,11 +819,9 @@ class CodexCardModelTests(unittest.TestCase):
     can, and off the rollout (what the last turn ran on) otherwise."""
 
     def _card(self):
-        return {"pid": 7, "platform": "codex", "status": "idle", "hidden": False,
-                "alive": True, "tty": "pts/7", "transcript_path": "/r.jsonl",
-                "cwd": "/x", "name": None, "updated_at": 0, "triage": "",
-                "model": "gpt-6-astra", "effort": "medium",
-                "model_label": "gpt-6-astra medium", "model_source": "transcript"}
+        return _card(platform="codex", tty="pts/7", triage="",
+                     model="gpt-6-astra", effort="medium",
+                     model_label="gpt-6-astra medium", model_source="transcript")
 
     def _run(self, pane_label):
         with _snapshot(codex=[self._card()], codex_pane_model=pane_label) as stubs:
