@@ -633,12 +633,6 @@ def _question(lines: list[str]) -> tuple[str, str]:
     return "", ""
 
 
-def question(w: Window) -> tuple[str, str]:
-    """What hmz `w` is asking in a box over its screen, and the keys that answer
-    it, or ("", "") — see _question."""
-    return _question(_screen(w))
-
-
 def held(w: Window) -> tuple[str, str, str]:
     """What holds hmz `w` on its own terminal, off one read of its screen: the
     question it asks and the keys that answer it (see _question), else where in

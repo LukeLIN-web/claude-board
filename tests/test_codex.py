@@ -777,14 +777,6 @@ class TestIsInteractiveCodex(unittest.TestCase):
 class TestCodexCardsFromProcesses(unittest.TestCase):
     """Which codex processes on a terminal get a card, read off the real argv."""
 
-    def setUp(self):
-        # No cwd filter, whatever the environment running the suite sets.
-        env = mock.patch.dict(os.environ, {"CLAUDE_FLEET_CWD_INCLUDE": "",
-                                           "CLAUDE_FLEET_CWD_EXCLUDE": ""})
-        env.start()
-        sessions._reload_cwd_filters()
-        self.addCleanup(lambda: (env.stop(), sessions._reload_cwd_filters()))
-
     def _carded(self, rows, argv=None):
         """The pids carded from `rows` of (pid, tty, ps args); `argv` maps a pid
         to its real argv, which is the ps args for any other."""

@@ -92,9 +92,8 @@ def private_tmux(version):
     """Point every tmux call the board makes at a server only these tests use."""
     mp = pytest.MonkeyPatch()
     mp.setenv("FLEET_TMUX_SOCKET", _SOCKET)
-    for k in ("FLEET_TMUX_SESSION", "TMUX", "CLAUDE_FLEET_CWD_INCLUDE", "CLAUDE_FLEET_CWD_EXCLUDE"):
+    for k in ("FLEET_TMUX_SESSION", "TMUX"):
         mp.delenv(k, raising=False)
-    sessions._reload_cwd_filters()
     tmux._clear_caches()
     try:
         yield
@@ -104,7 +103,6 @@ def private_tmux(version):
         if os.path.exists(sock):
             os.unlink(sock)
         mp.undo()
-        sessions._reload_cwd_filters()
         tmux._clear_caches()
 
 

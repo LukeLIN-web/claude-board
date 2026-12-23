@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from core import sessions
 
@@ -25,6 +26,14 @@ def scratch_dir() -> Path:
     which is removed when the run ends, so a test needs no cleanup of its own.
     """
     return Path(tempfile.mkdtemp(dir=os.environ.get("CLAUDE_BOARD_TEST_HOME")))
+
+
+def cwd_filter(test, include: str = "", exclude: str = "") -> None:
+    """Put the board's cwd filter at these prefixes until `test` ends."""
+    p = mock.patch.multiple(sessions, _CWD_INCLUDE=sessions._parse_prefixes(include),
+                            _CWD_EXCLUDE=sessions._parse_prefixes(exclude))
+    p.start()
+    test.addCleanup(p.stop)
 
 
 def write_jsonl(rows, path=None, *, ensure_ascii=True) -> Path:
