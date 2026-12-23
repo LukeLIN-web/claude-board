@@ -22,7 +22,7 @@ function setup(storage = new Map()) {
   board.$nextTick = f => f();
   board.toast = () => {};
   board.windows = ['a', 'b'].map(key => ({key, project_name: key, session_id: key}));
-  return { board, requests, storage, document };
+  return { board, requests, storage, document, context };
 }
 
 test('switch shows target immediately and ignores late responses, including A-B-A', async () => {
@@ -92,6 +92,18 @@ test('read cursor persists, survives pid changes and expires only for a new repl
   for (const changed of [{triage: 'working'}, {reply_cursor: ''}, {session_id: ''}]) {
     assert.equal(reloaded.isUnread({...w, ...changed}), false);
   }
+});
+
+test('a notification says how long the card has been idle', () => {
+  const { board, context } = setup();
+  const shown = [];
+  context.Notification = class { constructor(title, { body }) { shown.push(`${title}: ${body}`); } };
+  board.notifyOn = true;
+  board.now = board._snapAt = Date.now();
+  const card = completed({ idle_seconds: 300, triage_reason: '已完成，空闲 {idle}。' });
+  board.notifyChanges([{ ...card, triage: 'working' }]);
+  board.notifyChanges([card]);
+  assert.deepEqual(shown, ['repo 做完了: 已完成，空闲 5m。']);
 });
 
 test('inbox groups urgent, stalled and unread once, respects host and excludes hidden cards', () => {
