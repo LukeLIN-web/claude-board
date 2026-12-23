@@ -203,6 +203,23 @@ class BackgroundLedgerTests(unittest.TestCase):
                 ])
                 self.assertEqual([t["state"] for t in got], ["undelivered"])
 
+    def test_a_task_the_session_stopped_itself_is_over(self):
+        # TaskStop answers in its own tool_result, and no notice follows: read as
+        # nothing, the card said "working" for good and hid what it was asking.
+        answer = {"message": "Successfully stopped task: task1 (make)", "task_id": "task1",
+                  "task_type": "local_bash", "command": "make"}
+        stopped = {"type": "user", "timestamp": "2026-09-08T21:00:33Z", "toolUseResult": answer,
+                   "message": {"content": [{"type": "tool_result", "tool_use_id": "t2",
+                                            "content": json.dumps(answer)}]}}
+        for name in ("Bash", "Monitor", "Agent"):
+            with self.subTest(name=name):
+                rows = [_launch("t1", name, _LAUNCH_INPUTS[name]), _answered("t1", name, "task1"),
+                        _launch("t2", "TaskStop", {"task_id": "task1"}), stopped]
+                self.assertEqual(self._tasks([*rows, _end_turn("停了")]), [])
+                # A stopped agent does send one; it is not news.
+                self.assertEqual(self._tasks([
+                    *rows, _queue("enqueue", _notification("task1", "t1", status="killed"))]), [])
+
     def test_a_notice_handed_straight_to_the_session_settles_it(self):
         # An idle session takes the notice at once: no enqueue/remove pair, just
         # the user turn — or, on other transcripts, the queued_command attachment.
