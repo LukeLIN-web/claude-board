@@ -49,7 +49,7 @@ cat /sys/kernel/mm/transparent_hugepage/defrag
 
 ## 历史记录
 
-`scripts/hostmem.py` 由各机 cron 每分钟运行一次，向本机磁盘上的月度日志追加一行 JSON：PSI、meminfo、固定页、各 NUMA 节点的空闲和 2 MiB 以上大块空闲、回收/整理/NUMA 迁移的累计计数，以及占用不可回收内存最多的进程。日志位置和 crontab 写法见脚本开头。排查某次压力是谁、在什么时候造成的，先读这份日志；计数是累计值，比较两行的差。
+排查某次压力是谁、在什么时候造成的，先读 `scripts/hostmem.py` 每分钟写的日志；各字段的含义、日志位置和 crontab 写法见脚本开头。计数是累计值，比较两行的差。
 
 ## 由维护 session 执行一次整理
 

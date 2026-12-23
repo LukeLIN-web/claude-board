@@ -297,7 +297,7 @@ class TestMenu(unittest.TestCase):
         with _showing(self.SETUP):
             d = _card(_window())
         self.assertEqual(d["triage"], "stalled")  # not waiting_perm: no Quick Approve "1"
-        self.assertEqual(d["triage_reason"], "停在菜单：parallel_flame_chase")
+        self.assertEqual(d["triage_reason"], "停在菜单：parallel_flame_chase，去终端填完并 Save")
 
     def test_the_timeline_says_so(self):
         with _showing(self.SETUP), \
@@ -376,7 +376,7 @@ class TestQuestion(unittest.TestCase):
         with _showing(self.REPORTS):
             d = _card(_window())
         self.assertEqual(d["triage"], "stalled")
-        self.assertEqual(d["triage_reason"], "在问：Report errors to humanize?")
+        self.assertEqual(d["triage_reason"], "在问：Report errors to humanize?，去终端回答（{}）".format(self.ASKED[1]))
 
     def test_the_timeline_says_the_question_not_the_menu_under_it(self):
         for screen, asked in ((self.REPORTS, self.ASKED), (self.SAVE, ("Save?", "enter save · esc back"))):
@@ -1104,11 +1104,10 @@ class TestDaemonQuestions(unittest.TestCase):
         d, _ = self._card([self.ASKED, {**self.ASKED, "text": "And C?"}])
         self.assertEqual(d["triage"], "asking")
         self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?（还有 1 个）")
-        self.assertEqual(d["triage_suggestion"], "在下面输入框回答")
 
     def test_a_form_is_answered_at_the_terminal(self):
         d, _ = self._card([{**self.ASKED, "mode": "form"}])
-        self.assertEqual(d["triage_suggestion"], "去终端填表回答")
+        self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?，去终端填表回答")
 
     def test_nothing_pending_or_no_daemon_leaves_it_working(self):
         for pending in ([], None):

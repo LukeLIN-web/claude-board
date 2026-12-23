@@ -390,7 +390,7 @@ class ClassifyTests(unittest.TestCase):
         got = self._classify([_end_turn("等子代理")],
                              tasks=[self._stuck(15 * 60)])
         self.assertEqual(got["triage"], "stalled")
-        self.assertEqual(got["triage_suggestion"], "去终端敲一下")
+        self.assertIn("去终端敲一下", got["triage_reason"])
         self.assertIn("W6 facts: prompts", got["triage_reason"])
 
     def test_it_outranks_the_session_calling_itself_busy(self):
@@ -419,7 +419,6 @@ class ClassifyTests(unittest.TestCase):
     def test_nothing_in_flight_is_finished(self):
         got = self._classify([_end_turn("写完了,等你看")])
         self.assertEqual(got["triage"], "completed")
-        self.assertEqual(got["triage_suggestion"], "建议 review")
 
     def test_prose_about_background_work_does_not_make_a_session_busy(self):
         # There is no keyword fallback any more: a session that merely mentions
@@ -431,7 +430,6 @@ class ClassifyTests(unittest.TestCase):
     def test_a_session_stopped_mid_tool_still_needs_a_person(self):
         got = self._classify([_launch("t1", "Bash", {"command": "pytest"})])
         self.assertEqual(got["triage"], "stalled")
-        self.assertEqual(got["triage_suggestion"], "需要用户介入")
 
     def test_an_idle_compaction_leaves_the_card_on_the_turn_before_it(self):
         # Read from a fixed tail of rows, the card lost the reply behind them:
@@ -462,20 +460,19 @@ class MountHungTriageTests(unittest.TestCase):
         got = patrol.classify_mount_hung([(self.SINCE, "bash /shared/x/log_event.sh", "NFS")])
         self.assertEqual(got["triage"], "stalled")
         self.assertEqual(got["triage_reason"],
-                         "NFS 挂住，09:01 起没动过。bash /shared/x/log_event.sh")
-        self.assertEqual(got["triage_suggestion"], "主机的 NFS 挂载要 root 修")
+                         "NFS 挂住，09:01 起没动过，主机的 NFS 挂载要 root 修。bash /shared/x/log_event.sh")
 
     def test_counts_the_stuck_processes_and_names_the_first(self):
         got = patrol.classify_mount_hung([(self.SINCE, "bash log_event.sh", "NFS"),
                                           (self.SINCE + 600, "claude", "NFS")])
         self.assertEqual(got["triage_reason"],
-                         "NFS 挂住（2 个进程），09:01 起没动过。bash log_event.sh")
+                         "NFS 挂住（2 个进程），09:01 起没动过，主机的 NFS 挂载要 root 修。bash log_event.sh")
 
     def test_a_fuse_hang_says_fuse_and_that_signals_will_not_free_it(self):
         got = patrol.classify_mount_hung([(self.SINCE, "claude", "FUSE")])
-        self.assertEqual(got["triage_reason"], "FUSE 挂住，09:01 起没动过。claude")
-        self.assertIn("abort", got["triage_suggestion"])
-        self.assertIn("kill -9 没用", got["triage_suggestion"])
+        self.assertTrue(got["triage_reason"].startswith("FUSE 挂住，09:01 起没动过，"))
+        self.assertIn("abort", got["triage_reason"])
+        self.assertIn("kill -9 没用", got["triage_reason"])
 
 
 class AskedInWordsTests(unittest.TestCase):

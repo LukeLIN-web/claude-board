@@ -559,7 +559,7 @@ class DiffSignatureTests(unittest.TestCase):
         # card within one host.
         w = {"pid": 100, "key": "100", "status": "busy", "waiting_for": None,
              "updated_at": 5, "idle_seconds": 40, "queued": list(queued),
-             "triage": "working", "triage_reason": "正在工作", "triage_suggestion": "",
+             "triage": "working", "triage_reason": "正在工作",
              "permission_msg": None, "current_task": None, "background_tasks": []}
         w.update(over)
         return w
@@ -589,8 +589,7 @@ class DiffSignatureTests(unittest.TestCase):
         # only patrol's verdict moves (QuietBoardTests has the header counts).
         self.assertNotEqual(
             self._sig(self._win()),
-            self._sig(self._win(triage="completed", triage_reason="已完成，空闲 {idle}。",
-                                triage_suggestion="建议 review")),
+            self._sig(self._win(triage="completed", triage_reason="已完成，空闲 {idle}。")),
             "a card turning completed must change the broadcast signature")
 
     def test_permission_msg_change_alone_changes_signature(self):
