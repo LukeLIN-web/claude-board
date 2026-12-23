@@ -78,7 +78,7 @@ class PanelSaysTests(unittest.TestCase):
         # limits hasn't been seen. The session block and footer are real.
         panel = fixture_text("usage_panel.txt")
         head = panel[:panel.index("   Current session")]
-        text = head + "   Limits are shown for Claude subscriptions only\n\n   Esc to cancel\n"
+        text = head + "   Limits are shown for Claude subscriptions only\n\n   ←/→ to switch · esc to close\n"
         self.assertEqual(usage._panel_says(text),
                          "Limits are shown for Claude subscriptions only")
 

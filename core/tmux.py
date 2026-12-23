@@ -608,7 +608,9 @@ def codex_enter_settle(text_len: int) -> float:
 # and a resent Enter would dismiss the overlay, killing the aside mid-answer.
 # So an on-screen footer means "submitted", never "stranded": actions.send_prompt
 # closes any overlay already up before it types.
-_BTW_OVERLAY_FOOTER = "Esc to close"
+# Without its E: v2.1.356 writes every key hint in lower case, and older builds
+# are still around.
+_BTW_OVERLAY_FOOTER = "sc to close"
 
 # The panel a bare `/goal` opens in place of the composer (seen live on
 # v2.1.295): "Goal · No goal set · /goal <condition> to set one · Esc to
@@ -616,7 +618,8 @@ _BTW_OVERLAY_FOOTER = "Esc to close"
 # /goal clear to stop early · Esc to dismiss". Its `/goal …` hint looks like a
 # stranded "/goal", but as with the /btw footer an open panel means our `/goal`
 # went through.
-_GOAL_PANEL_FOOTER = "Esc to dismiss"
+# v2.1.356 ends it in "esc to close".
+_GOAL_PANEL_FOOTERS = ("Esc to dismiss", "esc to close")
 
 
 def goal_panel_open(text: str) -> bool:
@@ -625,7 +628,7 @@ def goal_panel_open(text: str) -> bool:
     footer alone is not enough — other informational overlays dismiss on Esc
     too — and an ordinary screen ends in the composer's status line."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if not lines or not lines[-1].endswith(_GOAL_PANEL_FOOTER):
+    if not lines or not lines[-1].endswith(_GOAL_PANEL_FOOTERS):
         return False
     return any(ln.startswith("/goal ") for ln in lines[-3:])
 
@@ -697,7 +700,8 @@ def _tail_in(cap: str, text: str, marker: str) -> bool:
     needle survives the composer's soft-wrapping and indentation.
 
     An open /btw overlay or /goal panel means the prompt DID submit (see
-    _BTW_OVERLAY_FOOTER, _GOAL_PANEL_FOOTER).
+    _BTW_OVERLAY_FOOTER, _GOAL_PANEL_FOOTERS). Its footer is the last line of the
+    screen; a draft that mentions the hint has the status line under it.
 
     No composer on screen means the TUI exited or was suspended and its parent
     shell owns the pty. The injected text still echoes there (line-discipline
@@ -710,7 +714,7 @@ def _tail_in(cap: str, text: str, marker: str) -> bool:
     region = _composer_region(cap, marker)
     if region is None:
         return False
-    if _BTW_OVERLAY_FOOTER in region or goal_panel_open(cap):
+    if region.rstrip().endswith(_BTW_OVERLAY_FOOTER) or goal_panel_open(cap):
         return False
     squeezed = "".join(_composer_text(cap, marker).split())
     if _PASTED_PLACEHOLDER_RE.search(squeezed):

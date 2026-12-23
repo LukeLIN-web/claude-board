@@ -54,6 +54,8 @@ _MARKER = tmux.composer_marker("claude")
 # The settings dialog both commands open: "Settings  Status   Config   Usage   Stats".
 _TABBAR_RE = re.compile(r"\bStatus\s+Config\s+Usage\b")
 _REFRESHING = "Refreshing"
+# Its last line: "Esc to cancel", or since v2.1.356 "←/→ to switch · esc to close".
+_FOOTER_RE = re.compile(r"\besc to c(?:ancel|lose)$", re.I)
 
 # A limit is a heading, a bar ending in "N% used", and a "Resets …" line:
 #   Current week (all models)
@@ -111,8 +113,8 @@ def _panel_says(text: str) -> str:
     if start is None:
         return ""
     body = [ln.strip() for ln in lines[start + 1:] if ln.strip()]
-    if "Esc to cancel" in body:
-        body = body[:body.index("Esc to cancel")]
+    if body and _FOOTER_RE.search(body[-1]):
+        body.pop()
     # The block ends at its token line: "Usage:  0 input, 0 output, …".
     tail = next((i for i, ln in enumerate(body) if ln.startswith("Usage:")), -1)
     return " · ".join(body[tail + 1:][:3])

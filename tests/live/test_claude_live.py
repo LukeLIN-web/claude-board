@@ -8,16 +8,17 @@ text. These tests take sessions through the board's own code paths:
 
   a spawn into a never-trusted directory gets its trust prompt answered;
   then one session, in file order: card found → banner read → prompt lands and
-  is answered → a prompt sent over an open Rewind panel lands → a repaint
-  brings back a screen wiped behind the CLI's back → a draft lands in a pane
-  too short for the frame → the /model dialog commits a pick.
+  is answered → a /btw answer is read and a prompt sent over it lands → so does
+  one sent over an open Rewind panel → a repaint brings back a screen wiped
+  behind the CLI's back → a draft lands in a pane too short for the frame → the
+  /model dialog commits a pick.
   Apart from those, the usage probe starts a throwaway session of its own and
   reads /status and /usage off it.
 
 Per CLAUDE.md, sessions run on haiku and every prompt here goes to one of them.
 They run on a tmux server of their own (`tmux -L claude-board-live-<pid>`), so
 nothing here can type into a pane someone is working in, and that server is
-killed at the end. The run costs three short haiku turns; the usage probe's
+killed at the end. The run costs five short haiku turns; the usage probe's
 commands reach no model.
 
     pytest tests/live --run-live -v
@@ -38,7 +39,7 @@ from pathlib import Path
 
 import pytest
 
-from core import actions, sessions, tmux, transcripts, usage
+from core import actions, btwlog, btwscreen, sessions, tmux, transcripts, usage
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(300)]
 
@@ -88,9 +89,11 @@ def version():
 
 
 @pytest.fixture(scope="module")
-def private_tmux(version):
-    """Point every tmux call the board makes at a server only these tests use."""
+def private_tmux(version, tmp_path_factory):
+    """Point every tmux call the board makes at a server only these tests use, and
+    keep their /btw answers out of the board's archive."""
     mp = pytest.MonkeyPatch()
+    mp.setattr(btwlog, "_DIR", tmp_path_factory.mktemp("btwlog"))
     mp.setenv("FLEET_TMUX_SOCKET", _SOCKET)
     for k in ("FLEET_TMUX_SESSION", "TMUX"):
         mp.delenv(k, raising=False)
@@ -205,6 +208,19 @@ def test_prompt_with_pasted_ctrl_d_is_answered(live):
     rows = [e["text"] for e in transcripts.timeline(path, limit=50) if e["kind"] == "user_text"]
     assert any("Reply with only the word PONG" in text for text in rows)
     assert all("\x04" not in text for text in rows)
+
+
+def test_an_open_btw_aside_is_read_whole_and_a_send_closes_it(live):
+    # Taller than its window, so the answer takes scrolling to read.
+    r = actions.send_prompt(sessions.find_window(live.pid),
+                            "/btw write the numbers 1 to 40 in words, one per line, nothing else")
+    assert r.get("ok"), f"send failed: {r}"
+    assert _wait_for(lambda: btwscreen.get_btw_answer(live.pane), 60), \
+        "no /btw answer the board recognises"
+    lines = btwscreen.capture_full_btw_answer(live.pane)["answer"].lower().split("\n")
+    assert (lines[0], lines[-1], len(lines)) == ("one", "forty", 40)
+    _ask(live)
+    assert not btwscreen.overlay_open(_pane_text(live))
 
 
 def test_send_clears_an_open_rewind_panel(live):
