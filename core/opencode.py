@@ -184,7 +184,7 @@ def _activity(calls: list[tuple[str, dict]]) -> dict:
             t.file(inp.get("filePath", "") or inp.get("file_path", "") or "", tool)
         elif tool == "bash":
             t.shell(inp.get("command", "") or "")
-    return t.result(set(t.invokes) | set(t.skill_reads) | set(t.skill_writes))
+    return t.result(t.invokes | t.skill_reads | t.skill_writes)
 
 
 def _tool_preview(inp: dict) -> dict:
