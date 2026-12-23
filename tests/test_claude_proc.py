@@ -11,18 +11,18 @@ from tests.helpers import make_window
 
 class ParseClaudeProcTests(unittest.TestCase):
     def test_bare_claude_is_interactive(self):
-        self.assertEqual(sessions._parse_claude_proc("claude"), {"session_id": ""})
+        self.assertEqual(sessions._parse_claude_proc("claude"), "")
 
     def test_resume_id_is_parsed(self):
         self.assertEqual(
             sessions._parse_claude_proc("claude --resume f0eb279f-96d2"),
-            {"session_id": "f0eb279f-96d2"},
+            "f0eb279f-96d2",
         )
 
     def test_node_launcher_form(self):
         self.assertEqual(
             sessions._parse_claude_proc("node /n/bin/claude --resume abc"),
-            {"session_id": "abc"},
+            "abc",
         )
 
     def test_print_mode_is_not_a_window(self):
@@ -41,13 +41,13 @@ class ParseClaudeProcTests(unittest.TestCase):
         # Only the first word names a subcommand: `claude "fix the mcp config"`
         # is a TUI with an opening prompt, which ps prints as loose words.
         self.assertEqual(sessions._parse_claude_proc("claude fix the mcp config"),
-                         {"session_id": ""})
+                         "")
         self.assertEqual(sessions._parse_claude_proc(["claude", "please update the docs"]),
-                         {"session_id": ""})
+                         "")
 
     def test_real_argv_keeps_a_prompt_mentioning_p_whole(self):
         self.assertEqual(sessions._parse_claude_proc(["claude", "explain what -p does"]),
-                         {"session_id": ""})
+                         "")
         self.assertIsNone(sessions._parse_claude_proc(["claude", "summarize", "-p"]))
 
 
@@ -253,29 +253,26 @@ class DiscoverProcTranscriptTests(unittest.TestCase):
     def test_picks_newest_transcript_after_process_start(self):
         self._touch("old-session", mtime_s=1000)
         self._touch("new-session", mtime_s=5000)
-        sid, path = sessions._discover_proc_transcript(
+        path = sessions._discover_proc_transcript(
             self.slug, start_ms=4000 * 1000, claimed_sids=set())
-        self.assertEqual(sid, "new-session")
-        self.assertTrue(path.endswith("new-session.jsonl"))
+        self.assertEqual(path, self.projects / self.slug / "new-session.jsonl")
 
     def test_skips_transcripts_older_than_process_start(self):
         # Predates start by more than the 2-min grace -> a prior session.
         self._touch("stale", mtime_s=1000)
-        sid, path = sessions._discover_proc_transcript(
+        path = sessions._discover_proc_transcript(
             self.slug, start_ms=5000 * 1000, claimed_sids=set())
-        self.assertIsNone(sid)
         self.assertIsNone(path)
 
     def test_skips_already_claimed_sid(self):
         self._touch("taken", mtime_s=5000)
-        sid, _ = sessions._discover_proc_transcript(
+        path = sessions._discover_proc_transcript(
             self.slug, start_ms=4000 * 1000, claimed_sids={"taken"})
-        self.assertIsNone(sid)
+        self.assertIsNone(path)
 
     def test_no_match_returns_none(self):
-        sid, path = sessions._discover_proc_transcript(
+        path = sessions._discover_proc_transcript(
             self.slug, start_ms=1000, claimed_sids=set())
-        self.assertIsNone(sid)
         self.assertIsNone(path)
 
 
