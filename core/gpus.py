@@ -46,7 +46,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .sessions import proc_environ
+from .sessions import _proc_cwd, proc_environ
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "scripts"))
 import gpu_busy  # noqa: E402
@@ -65,7 +65,6 @@ _CLK = os.sysconf("SC_CLK_TCK")
 
 # The last good sample; replaced whole, never edited, so readers need no lock.
 _latest: Optional[dict] = None
-_thread: Optional[threading.Thread] = None
 
 
 def _smi(kind: str, fields: str) -> list[list[str]]:
@@ -119,17 +118,13 @@ def _proc(pid: int, boot: float) -> dict:
     than ages, so an unchanged process reads the same in every sample."""
     env = _starter_env(pid)
     rest = _stat(pid)
-    try:
-        cwd = os.readlink(f"/proc/{pid}/cwd")
-    except OSError:
-        cwd = ""
     cmd = _cmdline(pid)
     if rest and "/" not in cmd:  # a renamed worker (VLLM::EngineCore): its parent says what it serves
         cmd += " <- " + _cmdline(int(rest[1]))
     return {
         "pid": pid,
         "started_at": round(boot + int(rest[19]) / _CLK) if rest else None,
-        "cwd": cwd,
+        "cwd": _proc_cwd(pid),
         "cmd": cmd[:CMD_CHARS],
         "gpu_request": env.get("GPU_REQUEST_ID"),
         "session": env.get("CLAUDE_CODE_SESSION_ID"),
@@ -228,27 +223,24 @@ def _sample_loop() -> None:
 
 
 def start() -> None:
-    """Start the sampler thread. Idempotent."""
-    global _thread
-    if _thread and _thread.is_alive():
-        return
-    _thread = threading.Thread(target=_sample_loop, name="fleet-gpus", daemon=True)
-    _thread.start()
+    """Start the sampler thread."""
+    threading.Thread(target=_sample_loop, name="fleet-gpus", daemon=True).start()
 
 
 def local(label: str) -> list[dict]:
-    """This host's entry for the snapshot: [] without GPUs, else one host row.
-    A copy, since `attach` writes card names into the rows it is given."""
+    """This host's entry for the snapshot: [] without GPUs, else one host row."""
     s = _latest
     if s is None:
         return []
     row = {k: v for k, v in s.items() if k != "ts"}  # ts ticks; `stale` says what it means
-    return [dict(copy.deepcopy(row), host=label, stale=time.time() - s["ts"] > STALE_AFTER)]
+    return [dict(row, host=label, stale=time.time() - s["ts"] > STALE_AFTER)]
 
 
 def attach(snap: dict) -> None:
     """Name the board card behind every GPU process, claim and waiter, and list
-    on each card the GPUs (host:index) its session's processes are on."""
+    on each card the GPUs (host:index) its session's processes are on. The rows
+    are the last sample's and the peer cache's own, so `snap` gets a copy."""
+    snap["gpus"] = copy.deepcopy(snap["gpus"])
     card_of = {w["session_id"]: w["key"] for w in snap["windows"] if w.get("session_id")}
     on: dict[str, dict[str, None]] = {}
     for h in snap["gpus"]:

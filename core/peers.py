@@ -50,12 +50,10 @@ entirely after DROP_AFTER, so a board that went away stops showing ghosts.
 A card's age for the mark runs from when the peer built it — its answer says
 how long before it answered (`age`) — not from when the answer arrived: a peer
 stuck mid-refresh answers every poll at once, with the same cards for minutes.
-Dropping runs from the last answer, so that peer's cards stay up, dimmed: they
-are real sessions, only old.
+Dropping runs from the last answer, so that peer's cards stay up, dimmed.
 """
 from __future__ import annotations
 
-import copy
 import json
 import os
 import socket
@@ -121,42 +119,43 @@ def _parse_peers(raw: str) -> dict[str, str]:
     file should cost one peer, not the whole board."""
     out: dict[str, str] = {}
     for chunk in raw.replace(",", " ").split():
-        label, sep, url = chunk.partition("=")
-        label, url = label.strip(), url.strip().rstrip("/")
-        if not sep or not label or not url.startswith(("http://", "https://")):
-            continue
-        if ":" in label:  # ':' separates label from pid in a card key
-            continue
-        out[label] = url
+        label, _, url = chunk.partition("=")
+        url = _base_url(url)
+        if label and url and ":" not in label:  # ':' separates label from pid in a card key
+            out[label] = url
     return out
 
 
-_peers: dict[str, str] = {}
-_upstream = ""
+def _base_url(raw: str) -> str:
+    """`raw` as the front of a request's URL, or "" when it is no http(s) URL."""
+    url = raw.strip().rstrip("/")
+    return url if url.startswith(("http://", "https://")) else ""
+
+
+_peers = _parse_peers(os.environ.get("FLEET_PEERS", ""))
+_upstream = _base_url(os.environ.get("FLEET_UPSTREAM", ""))
 _polled_by: dict[str, float] = {}
-_cache: dict[str, dict] = {}
 _lock = threading.Lock()
-_threads: dict[str, threading.Thread] = {}
+
+# What each polled board last said, by label (the upstream's by _UPSTREAM). An
+# entry is replaced, never edited, so readers may hold one without the lock.
+_cache: dict[str, dict] = {}
+_NO_ANSWER = {"windows": [], "gpus": [], "ts": 0.0, "age": 0.0, "error": None,
+              # Upstream only: the hosts it shows (routing), its own label, and
+              # how each of its peers is doing.
+              "hosts": [], "via": None, "peers": []}
 
 
-def reload_config() -> dict[str, str]:
-    """(Re)read FLEET_PEERS and FLEET_UPSTREAM. Called at import; exposed for tests."""
-    global _peers, _upstream
-    _peers = _parse_peers(os.environ.get("FLEET_PEERS", ""))
-    up = os.environ.get("FLEET_UPSTREAM", "").strip().rstrip("/")
-    _upstream = up if up.startswith(("http://", "https://")) else ""
-    return _peers
-
-
-reload_config()
+def _entry(label: str) -> dict:
+    """`label`'s cache entry; one that never answered has nothing, from time 0."""
+    with _lock:
+        return _cache.get(label, _NO_ANSWER)
 
 
 def _upstream_hosts() -> set[str]:
     """Hosts the upstream said it shows, minus the ones this board reaches
     itself — its own label and its direct peers win over the detour."""
-    with _lock:
-        hosts = set((_cache.get(_UPSTREAM) or {}).get("hosts") or ())
-    return hosts - set(_peers) - {local_label()}
+    return set(_entry(_UPSTREAM)["hosts"]) - set(_peers) - {local_label()}
 
 
 def _base(label: Optional[str]) -> Optional[str]:
@@ -166,9 +165,7 @@ def _base(label: Optional[str]) -> Optional[str]:
         return None
     if label in _peers:
         return _peers[label]
-    if _upstream and label in _upstream_hosts():
-        return _upstream
-    return None
+    return _upstream if label in _upstream_hosts() else None
 
 
 def is_peer(label: str) -> bool:
@@ -222,127 +219,98 @@ def _request(url: str, method: str, body: Optional[dict], timeout: float,
             return e.code, {"detail": raw[:500] or e.reason}
 
 
-def _stamp(win: dict, label: str) -> dict:
-    """Re-address one peer window as this board sees it."""
-    win["host"] = label
-    win["key"] = f"{label}:{win.get('pid')}"
-    return win
-
-
 def _poll_once(label: str, base: str) -> None:
+    """Refill `label`'s cache entry. A poll that fails keeps the last good cards
+    and only notes the error — a peer that blips between polls shouldn't blank
+    its cards; age is what eventually drops them."""
     upstream = label == _UPSTREAM
     try:
         status, payload = _request(f"{base}/api/windows", "GET", None, POLL_TIMEOUT,
                                    view=upstream)
+        if status == 200 and isinstance(payload, dict):
+            entry = _answered(label, payload)
+        else:
+            entry = dict(_entry(label), error=f"HTTP {status}")
     except Exception as e:  # urllib raises URLError, socket.timeout, ssl…
-        _record_error(label, f"{type(e).__name__}: {e}")
-        return
-    if status != 200 or not isinstance(payload, dict):
-        _record_error(label, f"HTTP {status}")
-        return
+        entry = dict(_entry(label), error=f"{type(e).__name__}: {e}")
+    with _lock:
+        _cache[label] = entry
+
+
+def _answered(label: str, payload: dict) -> dict:
+    """The cache entry for `payload`, what the board `label` just answered."""
     wins = [w for w in payload.get("windows", []) if isinstance(w, dict)]
     gpus = [g for g in payload.get("gpus", []) if isinstance(g, dict)]
-    if not upstream:
-        # The upstream's view comes addressed already; a peer's local cards and
-        # GPU sample (core/gpus.py) are re-addressed here. A board too old to
-        # send a GPU sample has no GPU rows.
-        wins = [_stamp(w, label) for w in wins]
-        gpus = [dict(g, host=label) for g in gpus]
     # How old the peer's snapshot already was when it answered (see STALENESS).
-    # A board too old to send it counts as fresh on arrival, as before.
+    # A board too old to send it counts as fresh on arrival.
     age = payload.get("age")
     if isinstance(age, bool) or not isinstance(age, (int, float)) or age < 0:
         age = 0.0
-    with _lock:
-        _cache[label] = {
-            "windows": wins,
-            "gpus": gpus,
-            "ts": time.time(),
-            "age": float(age),
-            "error": None,
-            # Upstream only: the hosts it shows (routing) and how each is doing.
-            "hosts": [h for h in payload.get("hosts", []) if isinstance(h, str)],
-            "via": payload.get("host") if upstream else None,
-            "peers": [p for p in payload.get("peers", []) if isinstance(p, dict)],
-        }
+    entry = dict(_NO_ANSWER, ts=time.time(), age=float(age))
+    if label == _UPSTREAM:  # its view comes addressed already
+        return dict(entry, windows=wins, gpus=gpus, via=payload.get("host"),
+                    hosts=[h for h in payload.get("hosts", []) if isinstance(h, str)],
+                    peers=[p for p in payload.get("peers", []) if isinstance(p, dict)])
+    # A peer's local cards and GPU sample, re-addressed as this board sees them.
+    # A board too old to send a GPU sample has no GPU rows.
+    return dict(entry, gpus=[dict(g, host=label) for g in gpus],
+                windows=[dict(w, host=label, key=f"{label}:{w.get('pid')}") for w in wins])
 
 
 def _data_age(entry: dict, now: float) -> float:
     """How old a cache entry's cards are: the time since they arrived plus how
     old they already were then."""
-    return now - (entry.get("ts") or 0) + entry.get("age", 0.0)
+    return now - entry["ts"] + entry["age"]
 
 
-def _record_error(label: str, msg: str) -> None:
-    """Keep the last good windows, only note the failure — a peer that blips
-    between polls shouldn't blank its cards. Age is what eventually drops them."""
-    with _lock:
-        entry = _cache.setdefault(label, {"windows": [], "gpus": [], "ts": 0.0, "age": 0.0})
-        entry["error"] = msg
+def _health(entry: dict, now: float) -> dict:
+    """Whether the board behind `entry` answers, and whether its cards are old."""
+    return {"online": now - entry["ts"] <= STALE_AFTER,
+            "stale": bool(entry["ts"]) and _data_age(entry, now) > STALE_AFTER}
 
 
 def _poll_loop(label: str, base: str) -> None:
     while True:
-        try:
-            _poll_once(label, base)
-        except Exception as e:
-            _record_error(label, f"{type(e).__name__}: {e}")
+        _poll_once(label, base)
         time.sleep(POLL_INTERVAL)
 
 
 def start() -> None:
-    """Start one polling thread per configured peer and the upstream. Idempotent."""
+    """Start one polling thread per configured peer and the upstream."""
     targets = dict(_peers)
     if _upstream:
         targets[_UPSTREAM] = _upstream
     for label, base in targets.items():
-        t = _threads.get(label)
-        if t and t.is_alive():
-            continue
-        t = threading.Thread(target=_poll_loop, args=(label, base),
-                             name=f"fleet-peer-{label}", daemon=True)
-        _threads[label] = t
-        t.start()
+        threading.Thread(target=_poll_loop, args=(label, base),
+                         name=f"fleet-peer-{label}", daemon=True).start()
 
 
-def _entries() -> dict[str, dict]:
-    """A copy of the cache, so readers never hold the lock."""
-    with _lock:
-        return {k: dict(v) for k, v in _cache.items()}
-
-
-def _live_entries(direct_only: bool = False) -> list[tuple[dict, bool, Optional[set]]]:
-    """(cache entry, stale, hosts to keep) for each configured peer — and,
-    unless `direct_only`, the upstream — that answered within DROP_AFTER, from
-    the last successful poll. A peer's rows are all kept (None); the upstream's
-    only for the hosts that route through it. Never blocks."""
+def _live_entries(direct_only: bool) -> list[tuple[dict, bool, Optional[set]]]:
+    """(cache entry, stale, hosts to keep) for each peer — and, unless
+    `direct_only`, the upstream — that answered within DROP_AFTER, from the last
+    successful poll. A peer's rows are all kept (None); the upstream's only for
+    the hosts that route through it. Never blocks."""
     now = time.time()
-    out = []
-    for label, entry in _entries().items():
-        # a peer removed from the config since it was polled is gone
-        if now - (entry.get("ts") or 0) > DROP_AFTER:
-            continue
-        stale = _data_age(entry, now) > STALE_AFTER
-        if label in _peers:
-            out.append((entry, stale, None))
-        elif label == _UPSTREAM and _upstream and not direct_only:
-            out.append((entry, stale, _upstream_hosts()))
-    return out
+    with _lock:
+        entries = dict(_cache)
+    return [(entry, _data_age(entry, now) > STALE_AFTER,
+             _upstream_hosts() if label == _UPSTREAM else None)
+            for label, entry in entries.items()
+            if now - entry["ts"] <= DROP_AFTER and not (direct_only and label == _UPSTREAM)]
 
 
 def remote_windows(direct_only: bool = False) -> list[dict]:
     """Every peer's cards, and the upstream's for hosts only it reaches."""
     return [dict(w, peer_stale=stale)
             for entry, stale, keep in _live_entries(direct_only)
-            for w in entry.get("windows", []) if keep is None or w.get("host") in keep]
+            for w in entry["windows"] if keep is None or w.get("host") in keep]
 
 
 def remote_gpus(direct_only: bool = False) -> list[dict]:
-    """Every peer's GPU rows, stale when the peer is or its own sampler is.
-    Copies: `gpus.attach` writes card names into them."""
-    return [dict(copy.deepcopy(g), stale=stale or bool(g.get("stale")))
+    """Every peer's GPU rows, stale when the peer is or its own sampler is."""
+    return [dict(g, stale=stale or bool(g.get("stale")))
             for entry, stale, keep in _live_entries(direct_only)
-            for g in entry.get("gpus", []) if keep is None or g.get("host") in keep]
+            for g in entry["gpus"] if keep is None or g.get("host") in keep]
 
 
 def fleet_view(local: dict) -> dict:
@@ -384,38 +352,29 @@ def status(direct_only: bool = False) -> list[dict]:
     Nothing that moves with the clock (how long ago it answered): the snapshot
     carries this, and a value that ticks would re-send the board every poll."""
     now = time.time()
-    entries = _entries()
     out = []
     for label in sorted(_peers):
-        entry = entries.get(label) or {}
-        ts = entry.get("ts") or 0
-        out.append({
-            "host": label,
-            "online": bool(ts) and now - ts <= STALE_AFTER,
-            "stale": bool(ts) and _data_age(entry, now) > STALE_AFTER,
-            "error": entry.get("error"),
-        })
+        entry = _entry(label)
+        out.append({"host": label, **_health(entry, now), "error": entry["error"]})
     if direct_only or not _upstream:
         return out
     # Hosts seen through the upstream: as the upstream sees them, and no better
     # than the upstream itself is doing from here.
-    entry = entries.get(_UPSTREAM) or {}
-    ts = entry.get("ts") or 0
-    up_online = bool(ts) and now - ts <= STALE_AFTER
-    up_stale = bool(ts) and _data_age(entry, now) > STALE_AFTER
-    seen = {p.get("host"): p for p in entry.get("peers") or ()}
-    via = entry.get("via") or "upstream"
+    entry = _entry(_UPSTREAM)
+    up = _health(entry, now)
+    seen = {p.get("host"): p for p in entry["peers"]}
+    via = entry["via"] or "upstream"
     hosts = sorted(_upstream_hosts())
     if not hosts:  # never answered: one row, so the header says so
         return out + [{"host": via, "online": False, "stale": False, "via": via,
-                       "error": entry.get("error") or "upstream not polled yet"}]
+                       "error": entry["error"] or "upstream not polled yet"}]
     for h in hosts:
         p = seen.get(h, {})
         out.append({
             "host": h,
-            "online": up_online and p.get("online", True),
-            "stale": up_stale or bool(p.get("stale")),
-            "error": entry.get("error") if not up_online else p.get("error"),
+            "online": up["online"] and p.get("online", True),
+            "stale": up["stale"] or bool(p.get("stale")),
+            "error": p.get("error") if up["online"] else entry["error"],
             "via": via,
         })
     return out

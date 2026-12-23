@@ -10,6 +10,8 @@ import types
 import unittest
 from unittest import mock
 
+from fastapi import HTTPException
+
 import app as appmod
 from core import peers
 
@@ -183,7 +185,6 @@ class RouteDispatchTests(_OnePeerTest):
         fwd.assert_not_called()
 
     def test_malformed_key_is_a_404(self):
-        from fastapi import HTTPException
         with self.assertRaises(HTTPException) as ctx:
             appmod.api_close("nonsense")
         self.assertEqual(ctx.exception.status_code, 404)
@@ -198,20 +199,22 @@ class RouteDispatchTests(_OnePeerTest):
 
 
 class MergeTests(unittest.TestCase):
-    def test_merged_snapshot_counts_and_orders_both_hosts(self):
+    def _merged(self, *remote):
+        """The board's view of its own idle card and the peers' `remote`."""
         local = {
             "windows": [{"pid": 1, "key": "1", "host": "a", "triage": "completed",
                          "updated_at": 10}],
             "gpus": [], "counts": {}, "ts": 0, "tmux_available": True, "host": "a",
         }
-        remote = [{"pid": 1, "key": "b:1", "host": "b", "triage": "waiting_perm",
-                   "updated_at": 5, "peer_stale": False}]
         with mock.patch.object(appmod, "_local_snapshot", return_value=local), \
              mock.patch.object(peers, "enabled", return_value=True), \
-             mock.patch.object(peers, "remote_windows", return_value=remote), \
-             mock.patch.object(peers, "status",
-                               return_value=[{"host": "b", "online": True}]):
-            snap = appmod._enriched_snapshot()
+             mock.patch.object(peers, "remote_windows", return_value=list(remote)), \
+             mock.patch.object(peers, "status", return_value=[{"host": "b", "online": True}]):
+            return appmod._enriched_snapshot()
+
+    def test_merged_snapshot_counts_and_orders_both_hosts(self):
+        snap = self._merged({"pid": 1, "key": "b:1", "host": "b", "triage": "waiting_perm",
+                             "updated_at": 5, "peer_stale": False})
         self.assertEqual(snap["counts"]["total"], 2)
         self.assertEqual(snap["counts"]["waiting"], 1)
         # Most urgent first, regardless of which host it is on.
@@ -220,16 +223,8 @@ class MergeTests(unittest.TestCase):
     def test_the_local_snapshot_handed_to_peers_never_grows_peer_cards(self):
         """It is served verbatim to a peer's poll; merging into it in place
         would feed a peer its own cards back."""
-        local = {"windows": [{"pid": 1, "key": "1", "host": "a", "triage": "completed",
-                              "updated_at": 10}],
-                 "gpus": [], "counts": {}, "ts": 0, "tmux_available": True, "host": "a"}
-        remote = [{"pid": 9, "key": "b:9", "host": "b", "triage": "working",
-                   "updated_at": 11}]
-        with mock.patch.object(appmod, "_local_snapshot", return_value=local), \
-             mock.patch.object(peers, "enabled", return_value=True), \
-             mock.patch.object(peers, "remote_windows", return_value=remote), \
-             mock.patch.object(peers, "status", return_value=[]):
-            merged = appmod._enriched_snapshot()
+        merged = self._merged({"pid": 9, "key": "b:9", "host": "b", "triage": "working",
+                               "updated_at": 11})
         self.assertEqual(len(merged["windows"]), 2)
         self.assertEqual([w["key"] for w in appmod.state.last_local_snapshot["windows"]],
                          ["1"])
