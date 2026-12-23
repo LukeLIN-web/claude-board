@@ -43,9 +43,9 @@ _START_WAIT = 30.0   # a cold start with MCP servers to connect can be slow
 _PANEL_WAIT = 8.0
 # The panel first paints the last numbers Claude cached, with "Refreshing…"
 # under them, then repaints with fresh ones — and the cached paint can lack a
-# row (a model's weekly limit) the fresh one has: read off it, an account at
-# Fable 100% showed no Fable row and was taken for one with Fable to spare.
-# So only the fresh paint is read; one still refreshing this long reads as none.
+# row (a model's weekly limit) the fresh one has, which reads as a model with
+# quota to spare. So only the fresh paint is read; one still refreshing this long
+# reads as none.
 _USAGE_WAIT = 60.0
 _POLL = 0.2
 
@@ -68,6 +68,11 @@ _BAR_CHARS = "█▉▊▋▌▍▎▏┃  \t"
 _ACCOUNT_RE = re.compile(r"^\s*(Login method|Email):\s+(\S.*?)\s*$", re.M)
 
 
+def _percent(used: float) -> int | float:
+    """`used` without the ".0" of a whole number."""
+    return int(used) if used.is_integer() else used
+
+
 def parse_limits(text: str) -> list[dict]:
     """[{label, used, resets}] for each limit on the Usage tab, in panel order.
     `used` is the percent; `resets` is Claude's own wording, "" if it drew none."""
@@ -82,8 +87,7 @@ def parse_limits(text: str) -> list[dict]:
             (ln.strip() for ln in reversed(lines[:i]) if ln.strip()), "")
         after = next((ln for ln in lines[i + 1:] if ln.strip()), "")
         resets = _RESETS_RE.match(after)
-        used = float(m.group(1))
-        out.append({"label": label, "used": int(used) if used.is_integer() else used,
+        out.append({"label": label, "used": _percent(float(m.group(1))),
                     "resets": resets.group(1) if resets else ""})
     return out
 
@@ -134,9 +138,8 @@ def _open_panel(pane: str, command: str) -> bool:
     Not tmux.send_text: its submit check takes the text after the last ❯ on
     screen for the composer, and a settings panel has no composer. What is left
     there is the command's own echo above the panel ("❯ /status"), whenever the
-    panel is short enough to leave it on screen. send_text read that as a command
-    still waiting for its Enter, pressed Enter into the open panel, and reported
-    failure for a /status that had run. The panel opening is what says it ran.
+    panel is short enough to leave it on screen, which reads as a command still
+    waiting for its Enter. The panel opening is what says it ran.
     """
     if not tmux._send_until_landed(pane, command, _MARKER):
         return False
@@ -342,10 +345,9 @@ def parse_codex_limits(result: dict) -> list[dict]:
             w = snap.get(which)
             if not isinstance(w, dict) or not isinstance(w.get("usedPercent"), (int, float)):
                 continue
-            used = float(w["usedPercent"])
             label = _window_label(w.get("windowDurationMins"))
             out.append({"label": f"{name} · {label}" if name else label,
-                        "used": int(used) if used.is_integer() else used,
+                        "used": _percent(float(w["usedPercent"])),
                         "resets": _resets_text(w.get("resetsAt"))})
     return out
 

@@ -12,14 +12,9 @@ module:
   3. otherwise runs the slow scroll-stitch on a daemon thread, one at a time per
      session, and latches the full answer to btwlog.
 
-The disk gate (has_slice) is durable: after the full answer is stored, later
-polls see whatever slice of it is on screen as part of the stored answer and
-stop, even across a fleet restart and wherever the reader has scrolled to.
-
 capture_sync is the blocking variant for callers that are about to DESTROY the
 overlay (the next prompt's dismiss-Escape, the dashboard Esc button): once the
-overlay closes, an un-archived answer is unrecoverable, so those paths must
-latch it before pressing Escape rather than hoping a poll got there first.
+overlay closes, an un-archived answer is unrecoverable.
 """
 from __future__ import annotations
 
@@ -75,11 +70,10 @@ def maybe_capture(tty: str, session_id: str) -> str | None:
 def capture_sync(pane: str, session_id: str) -> None:
     """Archive the settled aside on `pane` NOW, blocking until latched.
 
-    For pane-mutating callers about to dismiss the overlay. If a background
-    stitch for this session is already scrolling, wait for it instead of racing
-    it with a second set of ↓ presses; then re-check the archive before doing
-    any work of our own. Falls back to latching the visible top slice when the
-    full scroll-stitch fails — a truncated answer beats a vanished one."""
+    If a background stitch for this session is already scrolling, wait for it
+    instead of racing it with a second set of ↓ presses. Falls back to latching
+    the visible slice when the full scroll-stitch fails — a truncated answer beats
+    a vanished one."""
     try:
         slice_ov = btwscreen.get_btw_answer(pane)
     except Exception:

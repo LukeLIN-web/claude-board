@@ -35,22 +35,17 @@ def overlay_settled(text: str) -> bool:
 def parse_btw_overlay(text: str) -> Optional[dict]:
     """Extract {question, answer} for the *newest* /btw aside, or None.
 
-    /btw answers show in an ephemeral overlay and are never written to the
-    transcript, so scraping the pane is the only way to recover them. The overlay
-    is a history carousel: firing several /btw stacks every question, but only the
-    current (newest) aside's answer is shown. So we pair the LAST "/btw …" line
-    with the answer block beneath it — taking the first would swallow later
-    question lines into the answer.
+    The overlay is a history carousel: firing several /btw stacks every question,
+    but only the current (newest) aside's answer is shown, so the LAST "/btw …"
+    line pairs with the answer block beneath it.
 
-    Only latch a *settled* answer: while Claude is still generating, the answer
-    region is just an animated spinner ("✽ Answering…") and the footer lacks the
-    "c to copy · f to fork" hints (you can't copy an unfinished answer). Requiring
-    "to copy" in the footer gates out mid-generation frames — this also stops the
-    animating spinner from defeating the archive's de-dupe.
+    Only a *settled* answer: while Claude is still generating, the answer region
+    is just an animated spinner ("✽ Answering…") and the footer lacks the "c to
+    copy · f to fork" hints.
 
     An answer taller than the pane pushes the question line off the top; the
     question then comes back "" and only capture_full_btw_answer, which can
-    scroll, recovers it (see _overlay_anchors).
+    scroll, recovers it.
     """
     got = _btw_regions(text)
     if got is None:
@@ -65,18 +60,13 @@ def parse_btw_overlay(text: str) -> Optional[dict]:
 def _overlay_anchors(text: str) -> Optional[tuple[list[str], int, Optional[int], int]]:
     """(lines, top, q_idx, foot) anchors of any open /btw overlay, or None.
 
-    The footer ("… Esc to close") is the one anchor always on screen, and it is
-    what "an overlay is open" means here — capture_full_btw_answer walks a long
-    answer window-by-window off these anchors, at every scroll position.
-    Settled-or-not is the caller's judgment (the footer at `foot` carries the
-    signal): _btw_regions wants finished answers only, parse_btw_pending wants
-    the mid-generation state.
+    The footer ("… Esc to close") is the one anchor on screen at every scroll
+    position, so it is what "an overlay is open" means here. Whether the answer is
+    settled is the caller's to read off it.
 
     `q_idx` — the echoed "/btw …" question line — is None when the answer is tall
-    enough to push the top of the overlay above the visible pane. Requiring it
-    made exactly the longest answers unreadable to us, which are the ones worth
-    archiving; callers that need the question sit those out, and the answer region
-    falls back to the `top` bound.
+    enough to push the top of the overlay above the visible pane; the answer
+    region then starts at the `top` bound.
 
     Top anchor: older Claude builds draw a ▔ border above the overlay; current
     builds (v2.1.20x) draw none, so fall back to the composer marker line (the
@@ -84,8 +74,6 @@ def _overlay_anchors(text: str) -> Optional[tuple[list[str], int, Optional[int],
     the capture start. The composer line is only ever the (exclusive) top bound —
     while the aside is open it still shows the just-submitted "/btw …" command
     itself, and must never be mistaken for the overlay's question line."""
-    if not text:
-        return None
     lines = text.split("\n")
     foot = next((i for i in range(len(lines) - 1, -1, -1)
                  if tmux._BTW_OVERLAY_FOOTER in lines[i]), None)
@@ -103,20 +91,14 @@ def _overlay_anchors(text: str) -> Optional[tuple[list[str], int, Optional[int],
 
 
 def _overlay_question(line: str) -> str:
-    question = line.strip()
-    if question.startswith("/btw"):
-        question = question[len("/btw"):].strip()
-    return question
+    return line.strip().removeprefix("/btw").strip()
 
 
 def _btw_regions(text: str) -> Optional[tuple[str, list[str]]]:
     """The (question, visible-answer-lines) of a *settled* /btw overlay, or None.
 
-    Returns None when there is no settled overlay on the pane (no footer, or
-    mid-generation), which is also the signal that the overlay has been
-    dismissed. The question is "" when the overlay's question line sits above the
-    visible pane — the answer is still worth reading, and it is the whole region
-    between the top bound and the footer."""
+    None is also the signal that the overlay has been dismissed. The question is
+    "" when its line sits above the visible pane."""
     got = _overlay_anchors(text)
     if got is None:
         return None
@@ -132,17 +114,14 @@ def _btw_regions(text: str) -> Optional[tuple[str, list[str]]]:
 def parse_btw_pending(text: str) -> Optional[str]:
     """Question of a /btw aside whose answer is still generating, or None.
 
-    The card would otherwise show nothing while an aside is answering (asides
-    never reach the transcript, and the archive only latches settled answers),
-    which reads as "/btw did nothing" and invites an Escape that destroys the
-    answer. The mid-generation footer lacks the "c to copy" hint — the same
-    signal _btw_regions uses, inverted."""
+    A card showing nothing while an aside is answering reads as "/btw did nothing"
+    and invites an Escape that destroys the answer."""
     got = _overlay_anchors(text)
     if got is None:
         return None
     lines, _top, q_idx, foot = got
     if "to copy" in lines[foot]:
-        return None  # settled — parse_btw_overlay territory
+        return None  # settled
     if q_idx is None:
         return None  # the indicator *is* the question; nothing to show without it
     return _overlay_question(lines[q_idx])
@@ -153,8 +132,7 @@ def get_btw_state(pane: str) -> Optional[dict]:
     {"settled": {question, answer}} while a finished answer is up,
     {"pending": question} while the answer is still generating, else None.
 
-    The overlay covers the visible pane, so a plain capture (no scrollback, which
-    would pull in stale pre-overlay content) is what we want. None on any miss.
+    No scrollback: it would pull in stale pre-overlay content.
     """
     cap = tmux.capture_pane(pane)
     if not cap["ok"]:
@@ -172,15 +150,13 @@ def get_btw_answer(pane: str) -> Optional[dict]:
     return state["settled"] if state and "settled" in state else None
 
 
-# The /btw overlay shows a long answer only a sliding window at a time, and the
-# un-scrolled remainder is never emitted to the terminal (nor the transcript), so
-# a single capture truncates it. To recover the whole answer we scroll the window
-# to the bottom and stitch each frame. Empirically (Claude Code v2.1.x, 80x24):
-# only ↑/↓ scroll — PgUp/PgDn are no-ops and Ctrl-D/Ctrl-F/Space *dismiss* the
-# overlay; ↓ advances a few lines and clamps at the bottom (frame stops changing);
-# ↑ clamps at the top. Crucially, once the overlay is gone, arrow keys fall
-# through to the composer (history recall), so we re-verify the overlay is present
-# before every keystroke and, if it has vanished, stop sending keys at once.
+# The /btw overlay shows a long answer a sliding window at a time, and the rest is
+# never emitted to the terminal, so the whole answer takes scrolling to the bottom
+# and stitching the frames. Empirically (Claude Code v2.1.x, 80x24): only ↑/↓
+# scroll — PgUp/PgDn are no-ops and Ctrl-D/Ctrl-F/Space *dismiss* the overlay; ↓
+# advances a few lines and clamps at the bottom (frame stops changing); ↑ clamps
+# at the top. Once the overlay is gone, arrow keys fall through to the composer
+# (history recall), so it is re-verified before every keystroke.
 _BTW_SCROLL_MAX = 120          # hard cap on ↓ presses (far beyond any real answer)
 _BTW_SCROLL_SETTLE = 0.18      # let the overlay redraw before re-capturing
 _BTW_ANSWER_MAX = 20000        # sanity cap on a fully-stitched answer
@@ -188,12 +164,9 @@ _BTW_ANSWER_MAX = 20000        # sanity cap on a fully-stitched answer
 # A pane captured mid-repaint yields a half-applied frame: the overlay footer's
 # "↑/" hint and the composer's ─ rules land spliced into the answer region, and a
 # diff-rendered line comes back with leftover cells from the line it replaced
-# ("max-pos 36864 / af10" read as "max-posg36864c/paf10"). Such a frame is worse
-# than no frame: its lines match neither the accumulator's suffix nor the next
-# window's prefix, which is the no-overlap case _stitch_btw refuses. Two defences,
-# because one round of ↓ presses is long enough to catch a repaint either way:
-# every scroll position is read until two consecutive reads agree, and a position
-# that never settles aborts the round rather than being stitched.
+# ("max-pos 36864 / af10" read as "max-posg36864c/paf10"). So every scroll position
+# is read until two consecutive reads agree, and one that never settles aborts the
+# round rather than being stitched.
 _BTW_FRAME_TRIES = 3            # reads per scroll position before calling it unstable
 _BTW_FRAME_RECHECK = 0.12       # settle between those reads
 _BTW_FRAME_UNSTABLE = object()  # sentinel: pane repainting, no frame worth stitching
@@ -232,12 +205,10 @@ def _stitch_btw(acc: list[str], window: list[str]) -> Optional[list[str]]:
     window clamped at the bottom) leave `acc` unchanged — the caller's stop signal.
 
     None when the two share no overlap at all. ↓ scrolls the answer by a few lines
-    inside a window-height view, so consecutive frames ALWAYS overlap: no overlap
-    does not mean the answer jumped, it means the frame was read mid-repaint and
-    its lines are spliced. Concatenating one anyway is what grew a single aside
-    four duplicated copies of itself — and a stitch corrupted that way is no
-    longer a prefix of the next poll's top slice, so the gate meant to end the
-    retry reopens and archives another mangled copy every time the pane blinks."""
+    inside a window-height view, so consecutive frames ALWAYS overlap: this one was
+    read mid-repaint and its lines are spliced. A stitch holding it would not
+    contain the next poll's slice, so the archive gate (btwlog.has_slice) would
+    reopen and store another mangled copy."""
     if not acc:
         return list(window)
     for o in range(min(len(acc), len(window)), 0, -1):
@@ -258,14 +229,9 @@ def capture_full_btw_answer(pane: str) -> Optional[dict]:
     frame = _stable_btw_regions(pane)
     if frame is None or frame is _BTW_FRAME_UNSTABLE:
         return None  # no settled overlay, or an unreadable pane — no keystrokes
-    # Walk to the top before stitching. The overlay does not have to be sitting
-    # there: the reader scrolls it, and an answer taller than the pane opens with
-    # its head already off the top edge. The stitch below only ever goes down, so
-    # starting anywhere else drops the head of the answer — and with it the
-    # question line, which is what a "" question from _btw_regions means. ↑ clamps
-    # at the top and never dismisses the overlay, so this runs the same key
-    # discipline as the ↓ walk: re-read after every press, and stop the moment the
-    # overlay is gone rather than type into the composer behind it.
+    # Walk to the top before stitching: the reader scrolls the overlay, and an
+    # answer taller than the pane opens with its head, question line included,
+    # already off the top edge.
     for _ in range(_BTW_SCROLL_MAX):
         tmux.send_keys(pane, "Up")
         time.sleep(_BTW_SCROLL_SETTLE)
@@ -276,39 +242,26 @@ def capture_full_btw_answer(pane: str) -> Optional[dict]:
             break  # frame stopped changing — clamped at the top
         frame = cur
     question, acc = frame
-    presses = 0
-    overlay_alive = True
-    unstable = False
-    while presses < _BTW_SCROLL_MAX:
+    merged = acc
+    for presses in range(1, _BTW_SCROLL_MAX + 1):
         tmux.send_keys(pane, "Down")
-        presses += 1
         time.sleep(_BTW_SCROLL_SETTLE)
         cur = _stable_btw_regions(pane)
         if cur is None:
-            # Overlay dismissed mid-scroll: stop now and DO NOT restore — further
-            # arrows would drive the composer's history instead of the overlay.
-            overlay_alive = False
-            break
-        if cur is _BTW_FRAME_UNSTABLE:
-            unstable = True
-            break  # restore the view below, then abandon the round
-        merged = _stitch_btw(acc, cur[1])
-        if merged is None:
-            unstable = True
-            break  # spliced frame — same answer as an unreadable pane
-        if merged == acc:
-            break  # window clamped at the bottom — whole answer captured
+            break  # overlay dismissed mid-scroll
+        merged = None if cur is _BTW_FRAME_UNSTABLE else _stitch_btw(acc, cur[1])
+        if merged is None or merged == acc:
+            break  # no trustworthy frame, or clamped at the bottom
         acc = merged
-    if overlay_alive:
+    if cur is not None:
         # Restore the user's view to the top: exactly as many ↑ as ↓ (both clamp,
-        # so this lands back at the top). ↑ never dismisses the overlay.
+        # so this lands back at the top). Not once the overlay is gone, where the
+        # arrows would drive the composer's history.
         for _ in range(presses):
             tmux.send_keys(pane, "Up")
             time.sleep(_BTW_SCROLL_SETTLE)
-    if unstable:
-        # Archive nothing: the aside stays un-gated, so a later poll retries and a
-        # quieter pane yields a clean stitch. Storing the half-merged `acc` would
-        # poison the archive AND the gate that is supposed to end the retry loop.
+    if merged is None:
+        # Archive nothing: the aside stays un-gated, so a later poll retries.
         return None
     answer = "\n".join(acc)[:_BTW_ANSWER_MAX]
     return {"question": question, "answer": answer} if answer else None

@@ -164,7 +164,7 @@ class SocketArgsTests(unittest.TestCase):
              _pin_cli(), mock.patch.object(tmux, "_SPAWN_LANDED_WAITS", (0.0,)), \
              mock.patch.object(tmux, "pane_alive", return_value=True):
             with _patch_run(_server(calls, sessions=["beauty", "fleet"], pane="%3")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         self.assertEqual(_argv(calls, "list-sessions")[:3], ["tmux", "-L", "board"])
         new_win_argv = _argv(calls, "new-window")
@@ -304,7 +304,7 @@ class PaneForTtyTests(unittest.TestCase):
     def setUp(self):
         tmux._clear_caches()
         self.addCleanup(tmux._clear_caches)
-        self._out = "%5\t/dev/pts/3\twork\t/home/u/proj\n"
+        self._out = "%5\t/dev/pts/3\n"
 
     def test_matches_with_dev_prefix(self):
         with _patch_run(returncode=0, stdout=self._out):
@@ -353,12 +353,12 @@ class NewWindowTests(unittest.TestCase):
                                             "PATH": "/opt/bin"}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls, sessions=["mysess", "other"], pane="%12")):
-                r = tmux.new_window("/home/u/proj")
+                r = tmux.new_window("/home/u/proj", ["claude"])
         self.assertEqual(
             _argv(calls, "new-window"),
             ["tmux", "new-window", "-P", "-F", "#{pane_id}",
              "-t", "=mysess:", "-c", "/home/u/proj",
-             _EXE, "--dangerously-skip-permissions"],
+             _EXE],
         )
         self.assertTrue(r["ok"])
         self.assertEqual(r["pane_id"], "%12")
@@ -372,13 +372,13 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"PATH": "/opt/bin"}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls, sessions=["alpha", "beta"], pane="%20")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         self.assertEqual(
             _argv(calls, "new-session"),
             ["tmux", "new-session", "-d", "-s", "fleet",
              "-P", "-F", "#{pane_id}", "-c", "/tmp",
-             _EXE, "--dangerously-skip-permissions"],
+             _EXE],
         )
         self.assertFalse(any("new-window" in a for a in calls))
         self.assertFalse(_mentions(calls, "alpha", "beta"))
@@ -388,7 +388,7 @@ class NewWindowTests(unittest.TestCase):
         calls = []
         with mock.patch.dict("os.environ", {}, clear=True):
             with _patch_run(_server(calls, sessions=["alpha", "fleet", "beta"], pane="%20")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         new_win_argv = _argv(calls, "new-window")
         self.assertEqual(new_win_argv[new_win_argv.index("-t") + 1], "=fleet:")
@@ -402,7 +402,7 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"PATH": "/opt/bin"}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls, sessions=(), pane="%1")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         self.assertEqual(r["pane_id"], "%1")
         self.assertFalse(any("new-window" in a for a in calls))
@@ -415,7 +415,7 @@ class NewWindowTests(unittest.TestCase):
             new_sess_argv,
             ["tmux", "new-session", "-d", "-s", "fleet",
              "-P", "-F", "#{pane_id}", "-c", "/tmp",
-             _EXE, "--dangerously-skip-permissions"],
+             _EXE],
         )
 
     def test_cold_start_leaves_the_config_error_view_mode(self):
@@ -426,7 +426,7 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls, sessions=(), pane="%1", in_mode=True)):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         cancel = ["tmux", "send-keys", "-t", "%1", "-X", "cancel"]
         self.assertIn(cancel, calls)
@@ -441,7 +441,7 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"PATH": "/opt/bin"}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value={"/board/.venv/bin"}):
             with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         new_win_argv = _argv(calls, "new-window")
         # `env -u VIRTUAL_ENV -u VIRTUAL_ENV_PROMPT -u PYTHONHOME` precedes `claude`.
@@ -459,11 +459,11 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"PATH": "/usr/bin:/bin"}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
-        self.assertEqual(_argv(calls, "new-window")[-4:],
+        self.assertEqual(_argv(calls, "new-window")[-3:],
                          ["env", "PATH=/usr/bin:/bin:/opt/bin",
-                          _EXE, "--dangerously-skip-permissions"])
+                          _EXE])
 
     def test_cli_dir_follows_the_venv_unsets_on_the_board_path(self):
         # `env` takes `-u` options before assignments, and the base is the
@@ -473,7 +473,7 @@ class NewWindowTests(unittest.TestCase):
                              clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value={"/board/.venv/bin"}):
             with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         new_win_argv = _argv(calls, "new-window")
         claude_idx = new_win_argv.index(_EXE)
@@ -517,13 +517,13 @@ class NewWindowTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=True), \
              mock.patch.object(tmux, "_venv_bin_dirs", return_value=set()):
             with _patch_run(_server(calls)):
-                tmux.new_window("/tmp")
+                tmux.new_window("/tmp", ["claude"])
         self.assertIn("PATH=/opt/bin", _argv(calls, "new-window"))
 
     def test_new_window_nonzero_exit_returns_error(self):
         with mock.patch.dict("os.environ", {}, clear=True):
             with _patch_run(_server(window_error="can't create window")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertFalse(r["ok"])
         self.assertIn("create window", r["error"])
 
@@ -533,7 +533,7 @@ class NewWindowTests(unittest.TestCase):
         calls = []
         with mock.patch.dict("os.environ", {"FLEET_TMUX_SESSION": "ghost"}, clear=True):
             with _patch_run(_server(calls, sessions=["alpha", "beta"], pane="%7")):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         self.assertIn("ghost", _argv(calls, "new-session"))
         self.assertFalse(any("new-window" in a for a in calls))
@@ -545,7 +545,7 @@ class NewWindowTests(unittest.TestCase):
         calls = []
         with _pin_cli(None), mock.patch.dict("os.environ", {}, clear=True):
             with _patch_run(_server(calls)):
-                r = tmux.new_window("/tmp")
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertFalse(r["ok"])
         self.assertIn("claude not found", r["error"])
         self.assertFalse(any("new-window" in a for a in calls))
@@ -566,16 +566,16 @@ class SpawnLandedTests(unittest.TestCase):
         # into an error the dashboard can show instead of a phantom spawn.
         # The window is already gone; only the old panes are listed.
         with mock.patch.dict("os.environ", {}, clear=True):
-            with _patch_run(_server(panes="%1\t/dev/pts/1\talpha\t/tmp\n")):
-                r = tmux.new_window("/tmp")
+            with _patch_run(_server(panes="%1\t/dev/pts/1\n")):
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertFalse(r["ok"])
         self.assertEqual(r["pane_id"], "%9")
         self.assertIn("exited immediately", r["error"])
 
     def test_live_pane_is_reported_as_spawned(self):
         with mock.patch.dict("os.environ", {}, clear=True):
-            with _patch_run(_server(panes="%9\t/dev/pts/9\talpha\t/tmp\n")):
-                r = tmux.new_window("/tmp")
+            with _patch_run(_server(panes="%9\t/dev/pts/9\n")):
+                r = tmux.new_window("/tmp", ["claude"])
         self.assertTrue(r["ok"])
         self.assertEqual(r["pane_id"], "%9")
 
