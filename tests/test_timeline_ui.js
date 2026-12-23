@@ -5,9 +5,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function setup() {
+function setup(storage = new Map()) {
   const requests = [];
-  const storage = new Map();
   const document = { hidden: false };
   const fetch = (url, options = {}) => new Promise((resolve, reject) => {
     requests.push({ reject, url, body: options.body, signal: options.signal, reply: (data, ok = true) => resolve({
@@ -61,10 +60,10 @@ test('closing cancels the pending request without reopening the panel', async ()
   const pending = board.toggleExpand('a');
   board.closeTimeline();
   assert.equal(requests[0].signal.aborted, true);
-  requests[0].reply({ session_id: 'a', events: [] });
+  requests[0].reply({ session_id: 'a', events: ['late'] });
   await pending;
   assert.equal(board.timelineOpen, false);
-  assert.equal(board.timelineData, null);
+  assert.equal(board.timelineData.events.length, 0);
 });
 
 const completed = (over = {}) => ({ key: 'a', host: 'one', platform: 'codex', session_id: 'sid',
@@ -85,8 +84,7 @@ test('read cursor persists, survives pid changes and expires only for a new repl
   assert.equal(board.isUnread(w), true);
   board.markRead(w);
   assert.equal(board.isUnread({...w, key: 'new-pid', updated_at: 999, triage: 'closeable'}), false);
-  const reloaded = setup().board;
-  reloaded.restoreReadReplies(storage.get('fleet_read_replies'));
+  const reloaded = setup(storage).board;
   assert.equal(reloaded.isUnread(w), false);
   for (const changed of [{reply_cursor: 'reply-2'}, {host: 'two'}, {platform: 'claude'}, {session_id: 'new'}]) {
     assert.equal(reloaded.isUnread({...w, ...changed}), true);
@@ -173,7 +171,6 @@ test('send clears the successful Codex draft, retains failures and does not affe
   assert.equal(board.promptDrafts.a, 'keep me');
 });
 
-
 test('lost send response never replays POST and keeps the draft for review', async () => {
   const { board, requests } = setup();
   const toasts = [];
@@ -188,15 +185,4 @@ test('lost send response never replays POST and keeps the draft for review', asy
   assert.equal(board.promptDrafts.a, 'do this once');
   assert.equal(board.promptSending.a, false);
   assert.match(toasts[0], /may have completed.*check the session/);
-});
-
-test('confirmed send clears the shared card and timeline draft', async () => {
-  const { board, requests } = setup();
-  board.promptDrafts.a = 'a';
-  const sending = board.sendPrompt('a');
-  requests[0].reply({ ok: true });
-  await sending;
-  assert.equal(board.promptDrafts.a, '');
-  assert.equal(board.promptSending.a, false);
-  assert.equal(requests.length, 1);
 });

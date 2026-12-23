@@ -62,7 +62,7 @@
             class="text-xs border border-amber-200 text-amber-600 px-2 py-1 rounded hover:bg-amber-50 transition disabled:opacity-50 disabled:cursor-wait"
             title="Send /clear to this session">
       Clear</button>
-    <button x-show="tmuxAvailable" @click="sendCanned(w.key, 'commit and push', 'Commit')" :disabled="!!promptSending[w.key]"
+    <button x-show="tmuxAvailable" @click="sendCommit(w.key)" :disabled="!!promptSending[w.key]"
             class="text-xs border border-blue-200 text-blue-600 px-2 py-1 rounded hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-wait"
             title="Ask this session to commit and push">
       Commit</button>
@@ -70,24 +70,18 @@
             class="text-xs border border-orange-200 text-orange-600 px-2 py-1 rounded hover:bg-orange-50 transition"
             title="Press Esc in this session to interrupt what it's doing">
       Esc</button>
-    <!-- One control per platform. Claude: its /model dialog, committed with
-         "s" so the pick stays session-only. Codex: its two-step picker
-         (model, then reasoning effort — modelOptions offers both as
-         groups, a pick of one keeps the other), committed with "s" too
-         where it has that key; an older Codex also rewrites
-         ~/.codex/config.toml, and the toast says which happened. -->
+    <!-- Claude: its /model dialog, committed with "s" so the pick stays session-only.
+         Codex: its two-step picker (model, then reasoning effort; a pick of one keeps
+         the other), committed with "s" too where it has that key; an older Codex also
+         rewrites ~/.codex/config.toml, and the toast says which happened. -->
     <select x-show="tmuxAvailable && w.platform !== 'hmz'"
             @change="switchModel(w, $event.target.value); $event.target.value = ''"
             :disabled="!!promptSending[w.key]"
             class="text-xs border border-purple-200 text-purple-600 px-2 py-1 rounded bg-white hover:bg-purple-50 transition disabled:opacity-50 disabled:cursor-wait"
             :title="modelTitle(w)">
-      <!-- The idle label doubles as the readout: the select snaps back to
-           this option after every pick, so it always reads the model the
-           session is actually on — from the transcript once it has
-           answered, from its welcome banner until then (a cleared session
-           has no assistant row to read, and blank is the one thing the
-           readout must not say about a session that is plainly on a
-           model). -->
+      <!-- The select snaps back to this option after every pick, so it reads the
+           model the session is on: from the transcript once it has answered, from
+           its welcome banner until then. -->
       <option value="" x-text="(w.model_label || 'Model') + ' ▾'"></option>
       <template x-for="o in modelOptions(w)" :key="o.value">
         <option :value="o.value" x-text="o.label"></option>
@@ -140,9 +134,8 @@
             :class="statusFilter==='completed' || statusFilter==='closeable' ? 'ring-2 ring-gray-400' : ''"
             @click="statusFilter = (statusFilter==='completed' ? 'closeable' : statusFilter==='closeable' ? '' : 'completed')"
             x-text="counts.idle + ' idle'"></span>
-      <!-- The board answering but not refreshing: every card is as of the last
-           refresh it finished (see staleFor). -->
-      <span x-show="staleFor" x-cloak class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full"
+      <!-- The board answers but does not refresh (staleFor). -->
+      <span x-show="staleFor" class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full"
             title="这台机器的 board 卡在刷新中途（常见原因：某个子进程在等慢磁盘/NFS），页面上的卡片停在它上次刷新完的样子"
             x-text="'卡片 ' + runClock(staleFor) + ' 没刷新'"></span>
       <!-- Browser notifications when a card comes to need you or finishes (notifyChanges). -->
@@ -172,11 +165,11 @@
     </div>
     <!-- A board that other boards poll but that reads none itself shows only
          its own cards; say where the whole fleet is (core/peers.py POLLED BY). -->
-    <span x-show="polledBy.length && hosts.length <= 1" x-cloak
+    <span x-show="polledBy.length && hosts.length <= 1"
           class="text-xs bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded-full"
           :title="'这里只有本机的卡。' + polledBy.join('、') + ' 的 board 在汇总这台；设 FLEET_UPSTREAM 指向它，就能在这里看全集群'"
           x-text="'只显示本机 · 全集群在 ' + polledBy.join('、')"></span>
-    <!-- Skills / Memory buttons, hidden for now (`hidden`) -->
+    <!-- Hidden for now (`hidden`); #skills and #memory still open the panels. -->
     <button @click="showSkills = !showSkills; if(showSkills) loadSkills()"
             class="hidden text-xs border px-2 py-0.5 rounded hover:bg-blue-50 transition"
             :class="showSkills ? 'border-blue-400 text-blue-600 bg-blue-50' : 'border-gray-200 text-gray-600'">
@@ -193,7 +186,7 @@
               class="text-xs border px-2 py-0.5 rounded hover:bg-amber-50 transition"
               :class="showUsage ? 'border-amber-400 text-amber-700 bg-amber-50' : 'border-gray-200 text-gray-600'">
         Usage</button>
-      <div x-show="showUsage" x-cloak
+      <div x-show="showUsage"
            class="absolute left-0 mt-1 w-96 max-h-[80vh] overflow-y-auto bg-white border rounded-lg shadow-lg p-3 z-50 flex flex-col gap-3">
         <template x-for="h in usageHosts" :key="h">
           <div class="text-xs flex flex-col gap-2">
@@ -238,7 +231,7 @@
               class="text-xs border px-2 py-0.5 rounded hover:bg-teal-50 transition"
               :class="showGpus ? 'border-teal-400 text-teal-700 bg-teal-50' : 'border-gray-200 text-gray-600'">
         GPUs</button>
-      <div x-show="showGpus" x-cloak
+      <div x-show="showGpus"
            class="absolute left-0 mt-1 w-[40rem] max-w-[90vw] max-h-[80vh] overflow-y-auto bg-white border rounded-lg shadow-lg p-3 z-50 flex flex-col gap-3">
         <template x-for="h in gpus" :key="h.host">
           <div class="text-xs" :class="h.stale ? 'opacity-50' : ''">
@@ -281,7 +274,7 @@
               class="text-xs border px-2 py-0.5 rounded hover:bg-emerald-50 transition"
               :class="showSpawn ? 'border-emerald-400 text-emerald-600 bg-emerald-50' : 'border-gray-200 text-gray-600'">
         + New session</button>
-      <div x-show="showSpawn" x-cloak
+      <div x-show="showSpawn"
            class="absolute left-0 mt-1 w-80 bg-white border rounded-lg shadow-lg p-3 z-50 flex flex-col gap-2">
         <label class="text-xs text-gray-500">Agent</label>
         <div class="flex gap-1">
@@ -360,10 +353,10 @@
         <div class="border rounded text-xs"
              :class="sk.is_system ? 'border-purple-200 bg-purple-50/30' : ''">
           <div class="px-3 py-2 cursor-pointer hover:bg-gray-50 transition"
-               @click="toggleUsage('skills', sk.name)">
+               @click="toggleSessions('skills', sk.name)">
             <div class="flex items-center gap-2">
               <span class="text-gray-400 text-[10px] shrink-0"
-                    x-text="expandedSkill === sk.name ? '▼' : '▶'"></span>
+                    x-text="openRow.skills === sk.name ? '▼' : '▶'"></span>
               <span class="font-mono font-medium text-blue-700 shrink-0" x-text="sk.name"></span>
               <span class="text-[9px] px-1 rounded shrink-0" x-show="sk.origin && sk.origin !== 'claude'"
                     :class="sk.is_system ? 'bg-purple-200 text-purple-800' : 'bg-orange-200 text-orange-800'"
@@ -380,10 +373,9 @@
               <span x-text="sk.session_count + ' sessions'"></span>
             </div>
           </div>
-          <!-- Expanded: per-session breakdown -->
-          <div x-show="expandedSkill === sk.name" class="border-t bg-white px-3 py-2 max-h-64 overflow-y-auto" x-transition>
-            <div x-show="!skillSessions[sk.name]" class="text-gray-400">Loading...</div>
-            <template x-for="row in (skillSessions[sk.name] || [])" :key="row.session_id">
+          <div x-show="openRow.skills === sk.name" class="border-t bg-white px-3 py-2 max-h-64 overflow-y-auto" x-transition>
+            <div x-show="!rowSessions.skills[sk.name]" class="text-gray-400">Loading...</div>
+            <template x-for="row in (rowSessions.skills[sk.name] || [])" :key="row.session_id">
               <div class="py-1 border-b border-gray-100 last:border-0 cursor-pointer hover:bg-blue-50 px-1 rounded"
                    @click="openHistoryTimeline(row.session_id); showSkills = false">
                 <div class="flex items-center gap-1">
@@ -420,26 +412,25 @@
             <div class="border rounded text-xs"
                  :class="m.in_memory_index ? 'border-emerald-200 bg-emerald-50/30' : ''">
               <div class="px-3 py-2 cursor-pointer hover:bg-gray-50"
-                   @click="toggleUsage('memory', m.file_stem)">
+                   @click="toggleSessions('memory', m.file_stem)">
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-1 min-w-0">
                     <span class="text-gray-400 text-[10px] shrink-0"
-                          x-text="expandedMemory === m.file_stem ? '▼' : '▶'"></span>
+                          x-text="openRow.memory === m.file_stem ? '▼' : '▶'"></span>
                     <span class="font-medium truncate" x-text="m.file_stem"></span>
                     <span class="text-[9px] bg-emerald-100 text-emerald-700 px-1 rounded shrink-0"
                           x-show="m.in_memory_index" title="In MEMORY.md (auto-loaded into system prompt)">idx</span>
                   </div>
                   <span class="text-[10px] text-gray-400 shrink-0"
                         x-show="m.read_sessions || m.write_sessions"
-                        x-text="'↓' + (m.read_sessions||0) + ' ↑' + (m.write_sessions||0)"></span>
+                        x-text="'↓' + m.read_sessions + ' ↑' + m.write_sessions"></span>
                 </div>
                 <div class="text-gray-500 truncate" x-text="m.description"></div>
               </div>
-              <!-- Expanded: per-session breakdown + content -->
-              <div x-show="expandedMemory === m.file_stem" class="border-t bg-white px-3 py-2" x-transition>
+              <div x-show="openRow.memory === m.file_stem" class="border-t bg-white px-3 py-2" x-transition>
                 <div class="space-y-1 max-h-40 overflow-y-auto mb-2">
-                  <div x-show="!memorySessions[m.file_stem]" class="text-gray-400">Loading...</div>
-                  <template x-for="row in (memorySessions[m.file_stem] || [])" :key="row.session_id">
+                  <div x-show="!rowSessions.memory[m.file_stem]" class="text-gray-400">Loading...</div>
+                  <template x-for="row in (rowSessions.memory[m.file_stem] || [])" :key="row.session_id">
                     <div class="py-1 cursor-pointer hover:bg-blue-50 px-1 rounded text-[11px]"
                          @click="openHistoryTimeline(row.session_id); showMemory = false">
                       <div class="flex items-center gap-1">
@@ -453,7 +444,7 @@
                       </div>
                     </div>
                   </template>
-                  <div x-show="memorySessions[m.file_stem] && memorySessions[m.file_stem].length === 0" class="text-gray-400 italic">
+                  <div x-show="rowSessions.memory[m.file_stem]?.length === 0" class="text-gray-400 italic">
                     No explicit access (loaded via MEMORY.md index)
                   </div>
                 </div>
@@ -480,21 +471,20 @@
     <div class="divide-y max-h-96 overflow-y-auto">
       <template x-for="hit in (searchResults||[])" :key="hit.path + ':' + hit.line">
         <div class="py-2 text-sm cursor-pointer hover:bg-gray-50"
-             @click="openTimelineForSession(hit.session_id)">
+             @click="await openHistoryTimeline(hit.session_id); searchResults = null">
           <div class="flex items-center gap-2 text-xs text-gray-500">
             <span class="platform-badge" x-html="platformBadge(hit.platform)"></span>
             <span x-text="fmtDateTimeET(hit.ts)" :title="hit.ts || ''"></span>
-            <span class="bg-gray-100 rounded px-1" x-text="hit.project_slug?.slice(0,30)"></span>
+            <span class="bg-gray-100 rounded px-1" x-text="hit.project_slug.slice(0,30)"></span>
           </div>
           <p class="mt-0.5 text-gray-700" x-text="hit.excerpt"></p>
-          <!-- Context trace -->
-          <div x-show="hit.context?.length" class="mt-1 ml-2 border-l-2 border-gray-200 pl-2 space-y-0.5">
-            <template x-for="ctx in (hit.context||[])" :key="ctx.line">
+          <div x-show="hit.context.length" class="mt-1 ml-2 border-l-2 border-gray-200 pl-2 space-y-0.5">
+            <template x-for="ctx in hit.context" :key="ctx.line">
               <div class="text-xs" :class="ctx.is_match ? 'font-medium text-gray-900 bg-yellow-50 -ml-2 pl-2 border-l-2 border-yellow-400' : 'text-gray-400'">
                 <span class="text-[10px] font-mono mr-1"
-                      :class="{'text-blue-500': ctx.type==='user', 'text-emerald-500': ctx.type==='assistant', 'text-amber-500': ctx.type?.startsWith('codex')}"
+                      :class="{'text-blue-500': ctx.type==='user', 'text-emerald-500': ctx.type==='assistant', 'text-amber-500': ctx.type.startsWith('codex')}"
                       x-text="ctx.type"></span>
-                <span x-text="ctx.text?.slice(0,120)"></span>
+                <span x-text="ctx.text.slice(0,120)"></span>
               </div>
             </template>
           </div>
@@ -559,8 +549,7 @@
                 <div x-show="w.gpus?.length" class="text-[10px] font-medium text-teal-800 bg-teal-50 rounded px-1.5 py-0.5 truncate"
                      x-text="'GPU ' + (w.gpus || []).join(' ')"></div>
                 <div class="text-gray-600 truncate" x-show="w.current_task" x-text="w.current_task"></div>
-                <!-- Latest turn error (codex): the turn died with no reply, so without
-                     this line the card looks like the session simply never answered -->
+                <!-- Latest turn error (codex): the turn died with no reply. -->
                 <div class="text-red-600 bg-red-50 rounded px-1.5 py-0.5" x-show="w.last_error"
                      :title="w.last_error" x-text="'⚠ ' + w.last_error"></div>
                 <div class="text-gray-500 italic" x-text="cardText(w, w.triage_reason)"></div>
@@ -575,7 +564,6 @@
                   <span x-show="w.budget_label" :class="w.over_budget ? 'text-amber-600' : 'text-violet-500'"
                         x-text="(w.spend_label ? ' · ' : '') + 'budget ' + w.budget_label"></span>
                 </div>
-                <!-- Background shells / tasks -->
                 <div x-show="w.shell_proc_count > 0 || w.background_tasks?.length" class="space-y-0.5">
                   <div class="flex items-center gap-1 flex-wrap">
                     <span x-show="w.shell_proc_count > 0"
@@ -595,15 +583,12 @@
                     </div>
                   </template>
                 </div>
-                <!-- The session's looping prompt. Unlike a shell or a Monitor it has
-                     no process to count, so the card would otherwise show nothing at
-                     all for a session re-running a prompt every half hour. -->
+                <!-- The session's looping prompt: it has no process that would show above. -->
                 <div x-show="w.loop?.text" class="text-[10px] text-violet-800 bg-violet-50 rounded px-1.5 py-0.5 truncate"
                      :title="loopSourceHint(w.loop)">
                   <span class="font-medium" x-text="'🔁 ' + (w.loop?.cadence || '尚未排期')"></span>:
                   <span x-text="w.loop?.text"></span>
                 </div>
-                <!-- Skill tags -->
                 <div class="flex gap-1 flex-wrap" x-show="w.skills_used?.length">
                   <template x-for="sk in (w.skills_used||[])" :key="sk">
                     <span class="bg-purple-50 text-purple-600 text-[10px] px-1.5 rounded" x-text="sk"></span>
@@ -626,25 +611,18 @@
                 <div x-show="w.tip" class="text-[10px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5"
                      style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"
                      :title="w.tip" x-text="'✦ ' + (w.tip || '')"></div>
-                <!-- Latest /btw aside — scraped from the ephemeral overlay (never in the
-                     transcript), latched to disk, so it survives the overlay closing. -->
-                <!-- !dismissed guard: a snapshot built just before a dismiss can still
-                     carry the aside (flagged dismissed) for one 2s watcher tick. -->
+                <!-- Latest /btw aside: scraped from its overlay (it is never in the transcript).
+                     A snapshot built just before a dismiss can still carry it, flagged. -->
                 <div x-show="w.btw && !w.btw.dismissed" class="space-y-0.5">
                   <div class="flex items-center justify-between">
                     <div class="text-[10px] font-semibold text-teal-700 uppercase tracking-wide">💬 /btw</div>
-                    <!-- Dismiss is card-state only: the aside stays in the timeline
-                         (that's history). A pending aside has no archived entry (no
-                         id) yet, so it can't be dismissed. -->
+                    <!-- An aside still being answered has no id yet, so nothing to dismiss. -->
                     <button x-show="w.btw?.id" @click.stop="dismissBtw(w)"
                             class="text-sm leading-none text-teal-500 hover:text-teal-800 hover:bg-teal-100 rounded px-2 py-1 -my-1"
                             title="Dismiss from card (kept in timeline)">✕</button>
                   </div>
                   <div class="text-[10px] text-teal-800 bg-teal-50 rounded px-1.5 py-0.5">
                     <div class="font-medium truncate" x-show="w.btw?.question" x-text="w.btw?.question"></div>
-                    <!-- While the aside is still generating there is nothing archived
-                         yet; show a live state instead of nothing so /btw never looks
-                         like it did nothing. -->
                     <div x-show="w.btw?.pending" class="italic text-teal-600">✽ answering…</div>
                     <div x-show="!w.btw?.pending">
                       <div class="whitespace-pre-line"
@@ -663,7 +641,6 @@
               </div>
               <div class="px-[var(--cp)] pb-[var(--cp)] pt-1 flex gap-2 flex-wrap" @click.stop>
                 <div class="contents" x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
-                <!-- Waiting on a prompt: open the timeline to see the actual options and respond -->
                 <div class="flex flex-wrap items-center gap-2 w-full mt-1 bg-red-50 border border-red-200 rounded px-2 py-1.5"
                      x-show="w.triage === 'waiting_perm' && tmuxAvailable">
                   <!-- A startup gate (GATES) is a dialog whose options carry no
@@ -713,25 +690,24 @@
     <!-- Sticks below the floating bars so its buttons stay in reach while scrolling the timeline. -->
     <div class="split-head sticky top-[var(--top)] z-40 bg-white -mx-4 px-4 -mt-2 py-2 mb-2 flex flex-wrap gap-y-1 items-center justify-between">
       <h2 class="font-semibold flex items-center gap-2">
-        <span x-text="timelineData?.project_name || timelineData?.project_slug || ''"></span>
-        <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData?.session_id || '').slice(0,8)"></span>
+        <span x-text="timelineData.project_name || timelineData.project_slug || ''"></span>
+        <span class="text-xs text-gray-400 font-normal" x-text="'session:' + (timelineData.session_id || '').slice(0,8)"></span>
         <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
           <span class="text-[10px] px-1.5 rounded-full shrink-0 bg-slate-200 text-slate-700 font-medium"
                 :title="'runs on ' + w.host" x-text="w.host"></span>
         </template>
-        <span class="platform-badge" x-html="platformBadge(timelineData?.platform)"></span>
+        <span class="platform-badge" x-html="platformBadge(timelineData.platform)"></span>
       </h2>
       <template x-for="w in windows.filter(x => x.key === expandedKey)" :key="w.key">
         <div class="flex items-center gap-2 flex-wrap mr-auto ml-3"
              x-html="document.getElementById('tpl-session-actions').innerHTML"></div>
       </template>
       <div class="flex items-center gap-2">
-        <span x-show="timelineData?.context"
+        <span x-show="timelineData.context"
               class="text-xs px-1.5 rounded-full shrink-0 font-medium tabular-nums"
-              :class="contextClass(timelineData?.context)"
+              :class="contextClass(timelineData.context)"
               title="上下文：最近一次请求送进模型的 token（含缓存）/ 上下文窗口"
-              x-text="contextLabel(timelineData?.context)"></span>
-        <!-- Assistant font-size adjuster -->
+              x-text="contextLabel(timelineData.context)"></span>
         <div class="flex items-center border border-gray-200 rounded overflow-hidden" title="正文字体大小（user / assistant）">
           <button @click="setAssistantFont(-1)"
                   class="px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 transition">A−</button>
@@ -740,35 +716,35 @@
                   class="px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 transition">A+</button>
         </div>
         <button @click="showPlanHistory = !showPlanHistory"
-                x-show="timelineData?.plan_history?.length"
+                x-show="timelineData.plan_history?.length"
                 class="text-xs border border-purple-200 text-purple-600 px-2 py-1 rounded hover:bg-purple-50 transition"
                 :class="showPlanHistory ? 'bg-purple-50' : ''">
-          Plan · <span x-text="timelineData?.plan_history?.length || 0"></span> 版本</button>
+          Plan · <span x-text="timelineData.plan_history?.length || 0"></span> 版本</button>
         <button @click="closeTimeline()"
                 class="text-gray-400 hover:text-gray-700 text-lg">&times;</button>
       </div>
     </div>
     <!-- Live interactive menu (AskUserQuestion / permission prompt) parsed from the pane -->
-    <div x-show="expandedKey !== null && tmuxAvailable && timelineData?.menu"
+    <div x-show="expandedKey !== null && tmuxAvailable && timelineData.menu"
          class="mb-4 rounded-lg p-4 text-sm border"
-         :class="timelineData?.menu?.kind === 'permission' ? 'bg-red-50 border-red-300' : 'bg-amber-50 border-amber-300'"
+         :class="timelineData.menu?.kind === 'permission' ? 'bg-red-50 border-red-300' : 'bg-amber-50 border-amber-300'"
          x-transition>
       <div class="flex items-center gap-2 mb-2 flex-wrap">
-        <span class="font-semibold" :class="timelineData?.menu?.kind === 'permission' ? 'text-red-700' : 'text-amber-800'"
-              x-text="timelineData?.menu?.kind === 'permission' ? '🔐 Permission needed' : '❓ Claude is asking'"></span>
-        <span class="text-xs text-gray-500" x-text="timelineData?.menu?.multi ? 'click options to toggle, then Continue → and Submit' : 'click an option (its number is sent to the menu)'"></span>
+        <span class="font-semibold" :class="timelineData.menu?.kind === 'permission' ? 'text-red-700' : 'text-amber-800'"
+              x-text="timelineData.menu?.kind === 'permission' ? '🔐 Permission needed' : '❓ Claude is asking'"></span>
+        <span class="text-xs text-gray-500" x-text="timelineData.menu?.multi ? 'click options to toggle, then Continue → and Submit' : 'click an option (its number is sent to the menu)'"></span>
       </div>
-      <div class="font-medium text-gray-800 mb-2" x-text="timelineData?.menu?.prompt"></div>
+      <div class="font-medium text-gray-800 mb-2" x-text="timelineData.menu?.prompt"></div>
       <!-- An option sends its number. Single-select: the digit selects + submits
            immediately. multiSelect: it just toggles that option's checkbox,
            and the refresh that follows redraws the state. -->
       <div class="space-y-1">
-        <template x-for="opt in (timelineData?.menu?.options || [])" :key="opt.num">
+        <template x-for="opt in (timelineData.menu?.options || [])" :key="opt.num">
           <button @click="pressKey(expandedKey, [String(opt.num)])"
                   class="block w-full text-left border bg-white rounded px-2 py-1.5 hover:bg-gray-50 transition"
-                  :class="timelineData?.menu?.kind === 'permission' ? 'border-red-200' : 'border-amber-200'">
+                  :class="timelineData.menu?.kind === 'permission' ? 'border-red-200' : 'border-amber-200'">
             <span x-show="opt.checked !== undefined" class="mr-1" x-text="opt.checked ? '☑' : '☐'"></span>
-            <span class="font-medium" :class="timelineData?.menu?.kind === 'permission' ? 'text-red-800' : 'text-amber-800'"
+            <span class="font-medium" :class="timelineData.menu?.kind === 'permission' ? 'text-red-800' : 'text-amber-800'"
                   x-text="opt.num + '. ' + opt.label"></span>
             <span x-show="opt.detail" class="block text-xs text-gray-500 mt-0.5 whitespace-pre-wrap" x-text="opt.detail"></span>
           </button>
@@ -782,7 +758,7 @@
           Submit (Enter)</button>
         <!-- multiSelect: Enter on an option only TOGGLES it; Tab moves on — to the
              next question, the review screen, or a lone question's Submit row. -->
-        <button x-show="timelineData?.menu?.multi" @click="pressKey(expandedKey, ['Tab'], { always: true })"
+        <button x-show="timelineData.menu?.multi" @click="pressKey(expandedKey, ['Tab'], { always: true })"
                 class="text-xs border border-emerald-300 text-emerald-700 px-3 py-1 rounded hover:bg-emerald-50 transition">
           Continue → (Tab)</button>
         <button @click="pressKey(expandedKey, ['Escape'], { always: true })"
@@ -791,62 +767,56 @@
         <button @click="refreshTimeline()"
                 class="text-xs border border-gray-300 text-gray-600 px-3 py-1 rounded hover:bg-gray-100 transition">
           ⟳ Refresh</button>
-        <span x-show="timelineData?.menu?.multi" class="text-xs text-gray-400">多选题：点选项勾选/取消，选完点 "Continue →"，再点 "Submit (Enter)"（或确认页的 "Submit answers"）。</span>
-        <span x-show="!timelineData?.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用下方输入框。</span>
+        <span x-show="timelineData.menu?.multi" class="text-xs text-gray-400">多选题：点选项勾选/取消，选完点 "Continue →"，再点 "Submit (Enter)"（或确认页的 "Submit answers"）。</span>
+        <span x-show="!timelineData.menu?.multi" class="text-xs text-gray-400">多个问题：答完一题会自动跳到下一题（点 Refresh 刷新）。"Other"/自由文本用下方输入框。</span>
       </div>
     </div>
     <!-- The pinned boxes: goal, loop, the latest prompt and reply. Beside the cards they
          give up height before the timeline does (.split-pins) and scroll instead. -->
     <div class="split-pins flex flex-col gap-2 mb-2">
-    <!-- The session's standing goal, from recaps or native goal state. Pinned rather than
-         left in the timeline: a goal is stated once and then buried under a few
-         hundred tool rows, which is exactly when someone opens the board to ask
-         what this session is for. -->
-    <div class="bg-cyan-50 border border-cyan-200 rounded-lg px-3 py-1.5" x-show="timelineData?.goal?.text">
+    <!-- The session's standing goal, from recaps or native goal state: stated once, then
+         buried under a few hundred tool rows. -->
+    <div class="bg-cyan-50 border border-cyan-200 rounded-lg px-3 py-1.5" x-show="timelineData.goal?.text">
       <div class="flex items-baseline gap-2 mb-1">
         <span class="text-[10px] font-semibold text-cyan-800 uppercase tracking-wide">🎯 goal</span>
         <span class="text-[10px] text-cyan-600/70"
-              :title="timelineData?.goal?.source === 'recap'
-                      ? 'Claude 在 recap 里写的目标' : timelineData?.goal?.source === 'codex'
+              :title="timelineData.goal?.source === 'recap'
+                      ? 'Claude 在 recap 里写的目标' : timelineData.goal?.source === 'codex'
                       ? 'Codex 保存的目标' : '你发的以 goal 开头的 prompt'"
-              x-text="(timelineData?.goal?.source === 'recap' ? '来自 recap · '
-                       : timelineData?.goal?.source === 'codex' ? '来自 Codex goal · ' : '来自你发的 goal · ')
-                      + fmtDateTimeET(timelineData?.goal?.ts)"></span>
+              x-text="(timelineData.goal?.source === 'recap' ? '来自 recap · '
+                       : timelineData.goal?.source === 'codex' ? '来自 Codex goal · ' : '来自你发的 goal · ')
+                      + fmtDateTimeET(timelineData.goal?.ts)"></span>
       </div>
       <pre class="text-cyan-900 whitespace-pre-wrap break-words m-0 font-sans"
-           :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="timelineData?.goal?.text || ''"></pre>
+           :style="proseStyle" x-text="timelineData.goal?.text || ''"></pre>
     </div>
-    <!-- The prompt this session is looping on. Pinned for the same reason as the
-         goal, plus one of its own: a loop keeps producing turns nobody just
-         sent, and without the banner the timeline reads as a session that talks
-         to itself. It disappears the moment the loop is stopped. -->
-    <div class="bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5" x-show="timelineData?.loop?.text">
+    <!-- The prompt this session is looping on: it explains turns nobody just sent. Gone
+         once the loop is stopped. -->
+    <div class="bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5" x-show="timelineData.loop?.text">
       <div class="flex items-baseline gap-2 mb-1">
         <span class="text-[10px] font-semibold text-violet-800 uppercase tracking-wide">🔁 loop</span>
         <span class="text-[10px] text-violet-600/70"
-              :title="loopSourceHint(timelineData?.loop)"
-              x-text="(timelineData?.loop?.cadence || '尚未排期')
-                      + ' · ' + fmtDateTimeET(timelineData?.loop?.ts)"></span>
+              :title="loopSourceHint(timelineData.loop)"
+              x-text="(timelineData.loop?.cadence || '尚未排期')
+                      + ' · ' + fmtDateTimeET(timelineData.loop?.ts)"></span>
       </div>
       <pre class="text-violet-900 whitespace-pre-wrap break-words m-0 font-sans"
-           :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="timelineData?.loop?.text || ''"></pre>
+           :style="proseStyle" x-text="timelineData.loop?.text || ''"></pre>
     </div>
-    <!-- Most recent prompt the user sent, and the reply to it — always visible while a session is open -->
-    <div class="bg-blue-50 border border-blue-200 rounded-lg px-3 py-1.5" x-show="timelineData && lastUserPrompt()">
+    <div class="bg-blue-50 border border-blue-200 rounded-lg px-3 py-1.5" x-show="lastUserPrompt()">
       <div class="text-[10px] font-semibold text-blue-700 uppercase tracking-wide mb-1">最近发送的 prompt</div>
       <pre class="text-blue-900 whitespace-pre-wrap break-words max-h-[4.5em] overflow-y-auto m-0 font-sans"
-           :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastUserPrompt()"></pre>
+           :style="proseStyle" x-text="lastUserPrompt()"></pre>
       <div class="mt-2 pt-2 border-t border-blue-200">
         <div class="text-[10px] font-semibold text-emerald-700 uppercase tracking-wide mb-1">最近的回复</div>
         <pre x-show="lastAssistantReply()"
              class="text-gray-800 whitespace-pre-wrap break-words max-h-[9em] overflow-y-auto m-0 font-sans"
-             :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="lastAssistantReply()"></pre>
+             :style="proseStyle" x-text="lastAssistantReply()"></pre>
         <div x-show="!lastAssistantReply()" class="text-xs text-gray-400">这条 prompt 之后还没有文字回复</div>
       </div>
     </div>
     </div>
-    <!-- Plan version history -->
-    <div x-show="showPlanHistory && timelineData?.plan_history?.length" class="mb-4 bg-purple-50 rounded-lg p-4 border border-purple-200 text-sm" x-transition>
+    <div x-show="showPlanHistory && timelineData.plan_history?.length" class="mb-4 bg-purple-50 rounded-lg p-4 border border-purple-200 text-sm" x-transition>
       <div class="flex items-center justify-between mb-3">
         <div class="flex items-center gap-2">
           <span class="font-semibold text-purple-800">Plan</span>
@@ -855,26 +825,25 @@
                   :class="planData ? 'bg-purple-100' : ''">
             查看当前 plan
           </button>
-          <span class="text-xs text-gray-500" x-text="'· ' + (timelineData?.plan_history?.length || 0) + ' 个历史版本'"></span>
+          <span class="text-xs text-gray-500" x-text="'· ' + (timelineData.plan_history?.length || 0) + ' 个历史版本'"></span>
         </div>
         <button @click="showPlanHistory = false" class="text-purple-400 hover:text-purple-700">&times;</button>
       </div>
-      <!-- Current plan file (full, copyable) -->
       <div x-show="planData" class="mb-3 bg-white border border-purple-300 rounded p-3">
         <div class="flex items-center justify-between mb-2">
-          <span class="font-medium text-purple-900 text-xs" x-text="planData?.plan?.name || ''"></span>
+          <span class="font-medium text-purple-900 text-xs" x-text="planData?.name || ''"></span>
           <div class="flex gap-2">
-            <button @click="copyText(planData?.plan?.content)"
+            <button @click="copyText(planData.content)"
                     class="text-xs border border-purple-300 text-purple-700 px-2 py-0.5 rounded hover:bg-purple-100">Copy</button>
             <button @click="planData = null" class="text-purple-400 hover:text-purple-700">&times;</button>
           </div>
         </div>
         <textarea readonly class="w-full text-xs text-purple-900 max-h-80 font-mono p-2 border rounded bg-purple-50/30"
                   rows="12"
-                  x-text="planData?.plan?.content || ''"></textarea>
+                  x-text="planData?.content || ''"></textarea>
       </div>
       <div class="space-y-2 max-h-[40vh] overflow-y-auto">
-        <template x-for="(ph, idx) in (timelineData?.plan_history||[]).slice().reverse()" :key="idx">
+        <template x-for="(ph, idx) in (timelineData.plan_history||[]).slice().reverse()" :key="idx">
           <div class="border border-purple-200 rounded bg-white">
             <div class="px-3 py-2 flex items-center justify-between cursor-pointer"
                  @click="ph._expanded = !ph._expanded">
@@ -909,13 +878,13 @@
     </div>
     <!-- Skill/Memory summary, hidden along with the header's Skills / Memory buttons. -->
     <div class="hidden mb-3 flex flex-wrap gap-2 text-xs"
-         x-show="timelineData?.skills_used?.length || timelineData?.memory_ops?.length">
-      <template x-for="sk in (timelineData?.skills_used||[])" :key="'s'+sk">
+         x-show="timelineData.skills_used?.length || timelineData.memory_ops?.length">
+      <template x-for="sk in (timelineData.skills_used||[])" :key="'s'+sk">
         <span class="bg-purple-100 text-purple-700 px-2 py-0.5 rounded transition"
-              :class="timelineData?.skill_contents?.[sk] != null ? 'cursor-pointer hover:bg-purple-200' : 'opacity-50 cursor-default'"
-              @click="if (timelineData?.skill_contents?.[sk] != null) skillDetail = skillDetail === sk ? null : sk">skill: <span x-text="sk"></span></span>
+              :class="timelineData.skill_contents?.[sk] != null ? 'cursor-pointer hover:bg-purple-200' : 'opacity-50 cursor-default'"
+              @click="if (timelineData.skill_contents?.[sk] != null) skillDetail = skillDetail === sk ? null : sk">skill: <span x-text="sk"></span></span>
       </template>
-      <template x-for="m in (timelineData?.memory_ops||[])" :key="'m'+m.name+m.operation">
+      <template x-for="m in (timelineData.memory_ops||[])" :key="'m'+m.name+m.operation">
         <span class="px-2 py-0.5 rounded cursor-pointer hover:opacity-80 transition"
               :class="memOpClass(m.operation)"
               @click="showMemoryDetail(m.name, m.operation)"
@@ -929,9 +898,8 @@
         <button @click="skillDetail = null" class="text-gray-400 hover:text-gray-700">&times;</button>
       </div>
       <pre class="text-xs text-gray-700 max-h-96 overflow-y-auto whitespace-pre-wrap bg-gray-50 rounded p-2"
-           x-text="timelineData?.skill_contents?.[skillDetail] || ''"></pre>
+           x-text="timelineData.skill_contents?.[skillDetail] || ''"></pre>
     </div>
-    <!-- Memory detail popup -->
     <div x-show="memoryDetail" class="mb-3 bg-white border rounded-lg shadow-lg p-4 text-sm" x-transition>
       <div class="flex items-center justify-between mb-2">
         <span class="font-semibold" x-text="memoryDetail?.name || ''"></span>
@@ -950,20 +918,18 @@
     <!-- Why the list below is empty, when the backend knows (an hmz with no run yet). -->
     <div x-show="timelineStatus" role="status" class="mb-3 text-sm text-gray-500"
          x-text="timelineStatus"></div>
-    <div x-show="timelineData?.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600"
-         x-text="timelineData?.note || ''"></div>
+    <div x-show="timelineData.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600"
+         x-text="timelineData.note || ''"></div>
     <div class="split-fill space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList"
          @scroll.debounce.100ms="markTimelineRead()">
-      <!-- Only the newest `timelineWindow` events are rendered; older ones load
-           on demand so a 1000-event session doesn't re-render in full on every poll. -->
       <div class="text-center pb-1" x-show="hiddenEventCount > 0">
         <button @click="loadEarlierEvents()"
                 class="text-xs text-blue-600 hover:underline px-2 py-1">
-          ↑ 加载更早的 <span x-text="Math.min(hiddenEventCount, 200)"></span> 条（还有 <span x-text="hiddenEventCount"></span> 条未显示）
+          ↑ 加载更早的 <span x-text="Math.min(hiddenEventCount, EVENTS_PAGE)"></span> 条（还有 <span x-text="hiddenEventCount"></span> 条未显示）
         </button>
       </div>
       <template x-for="ev in visibleEvents" :key="ev._idx">
-        <div :id="'tl-ev-'+ev._idx" class="text-sm border-l-2 pl-3 py-1"
+        <div class="text-sm border-l-2 pl-3 py-1"
              :class="ev.extra?.pending ? 'border-orange-300 border-dashed' : evKind(ev).border">
           <div class="flex items-center gap-2 text-xs text-gray-400 mb-0.5">
             <span x-text="fmtTimeET(ev.ts)" :title="ev.ts || ''"></span>
@@ -980,19 +946,15 @@
               <span class="text-sky-700 font-medium" :title="'经 board 发送：' + ev.extra.by"
                     x-text="'via ' + ev.extra.by"></span>
             </template>
-            <!-- The event's kind (EV_KINDS below). -->
             <span class="font-medium" :class="evKind(ev).badge" :title="evKind(ev).title"
                   x-text="evKind(ev).label(ev)"></span>
-            <!-- Harness-injected, not typed: a skill body, a command caveat.
-                 Say so, or a row cut at 200 chars reads as a truncated prompt. -->
+            <!-- Harness-injected, not typed: a skill body, a command caveat. -->
             <template x-if="ev.extra?.meta && !ev.extra?.pending">
               <span class="text-gray-400">（注入）</span>
             </template>
-            <!-- Fired, but Claude hasn't been handed it. An idle session doesn't
-                 wake for a background task: the notification sits in the CLI's
-                 own queue until a turn starts, which in practice means until
-                 someone types. Shown at the time it fired, so a Monitor's
-                 progress reads live instead of arriving as one burst hours late. -->
+            <!-- Fired, but Claude hasn't been handed it: an idle session doesn't wake for
+                 a background task, so the notification sits in the CLI's own queue until
+                 a turn starts. Shown at the time it fired. -->
             <template x-if="ev.extra?.pending">
               <span class="text-orange-500 font-medium"
                     title="后台任务通知已入队但尚未送达 Claude：session 空闲时不会被唤醒，要等下一轮 turn（通常是你发下一句）才会一次性投递。这里的时间是事件真实触发的时刻。">⏳（待送达）</span>
@@ -1005,17 +967,14 @@
                     title="排队发出的 prompt：时间是发送时刻，位置是 Claude 从队列取走它的时刻">⏳（排队）</span>
             </template>
           </div>
-          <!-- Skill args -->
           <template x-if="ev.kind === 'skill_invoke'">
             <div class="text-xs text-purple-600 whitespace-pre-wrap break-words" x-text="ev.extra?.args || ''"></div>
           </template>
-          <!-- Memory operation detail -->
           <template x-if="ev.kind === 'memory_read' || ev.kind === 'memory_write'">
             <div class="text-xs text-gray-500" x-text="ev.extra?.operation + ': ' + (ev.extra?.path || '').split('/').pop()"></div>
           </template>
-          <!-- Edit: the backend sends a diff, not the two strings — deleted
-               lines under `-`, added under `+`, unchanged runs named. Colour it
-               per line; one blob would leave the reader diffing by eye. -->
+          <!-- Edit: a diff from the backend — deleted lines under `-`, added under `+`,
+               unchanged runs named. -->
           <template x-if="isEditDiff(ev)">
             <div class="text-xs font-mono">
               <div class="text-gray-400 break-all" x-text="ev.extra?.file_path || ''"></div>
@@ -1029,7 +988,6 @@
               <span x-show="ev.extra?.replace_all" class="text-gray-400">replace_all</span>
             </div>
           </template>
-          <!-- Generic tool_use -->
           <template x-if="ev.kind === 'tool_use' && !isEditDiff(ev)">
             <div class="text-xs text-gray-600 font-mono whitespace-pre-wrap break-words">
               <template x-for="(v, k) in (ev.extra || {})" :key="k">
@@ -1037,19 +995,12 @@
               </template>
             </div>
           </template>
-          <!-- Assistant output: show in full, no scroll, no truncation, adjustable font -->
-          <template x-if="ev.kind === 'assistant_text'">
-            <pre class="text-gray-700 whitespace-pre-wrap break-words"
-                 :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="ev.text || ''"></pre>
-          </template>
-          <!-- User prompt: same deal — a prompt cut off mid-sentence is worse
-               than a tall row, so it wraps in full at the same adjustable size. -->
-          <template x-if="ev.kind === 'user_text'">
+          <!-- Prompts, replies and recaps: in full, at the reader's font size. -->
+          <template x-if="evKind(ev).prose">
             <pre class="whitespace-pre-wrap break-words"
-                 :class="ev.extra?.pending ? 'text-orange-700' : 'text-gray-800'"
-                 :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="ev.text || ''"></pre>
+                 :class="ev.extra?.pending ? 'text-orange-700' : evKind(ev).prose"
+                 :style="proseStyle" x-text="ev.text || ''"></pre>
           </template>
-          <!-- AskUserQuestion: full question text + every option, no truncation -->
           <template x-if="ev.kind === 'ask_question'">
             <div class="text-xs space-y-1.5">
               <template x-for="(q, qi) in (ev.extra?.questions || [])" :key="qi">
@@ -1070,16 +1021,8 @@
             <div class="text-xs font-medium text-violet-700" x-text="ev.text || ''"
                  :title="ev.extra?.model || ''"></div>
           </template>
-          <!-- Recap: a couple of sentences, and the row someone scanning a card
-               after being away should land on. Tinted so it reads as the
-               session's standing summary, not as one more reply in the run. -->
-          <template x-if="ev.kind === 'recap'">
-            <pre class="text-cyan-900 bg-cyan-50 rounded px-2 py-1.5 whitespace-pre-wrap break-words"
-                 :style="'font-size:'+assistantFontPx+'px; line-height:1.5'" x-text="ev.text || ''"></pre>
-          </template>
-          <!-- Everything else (tool results): wrapped, and clamped only until
-               the reader asks for the rest — nothing is cut in the markup. -->
-          <template x-if="!evKind(ev).ownBody">
+          <!-- Everything else (tool results), clamped until the reader asks for the rest. -->
+          <template x-if="!evKind(ev).prose && !evKind(ev).ownBody">
             <div>
               <pre class="text-xs text-gray-700 whitespace-pre-wrap break-words"
                    :class="eventExpanded[ev._idx] ? '' : 'max-h-32 overflow-y-auto'"
@@ -1114,8 +1057,7 @@
   <div class="mt-8 bg-white rounded-xl shadow-sm border">
     <div class="px-5 py-3 border-b flex items-center justify-between">
       <h2 class="font-semibold text-sm">History (<span x-text="historyTotal"></span>)
-        <!-- The list stops at HISTORY_LIMIT. Say so, or a 1300-session archive
-             showing twenty rows reads as an archive that lost the rest. -->
+        <!-- The list stops at HISTORY_LIMIT. -->
         <span class="font-normal text-gray-400 text-xs" x-show="historyTotal > historySessions.length"
               x-text="'· 显示' + (historyQuery ? '前 ' : '最近 ') + historySessions.length + ' 条'"></span>
       </h2>
@@ -1143,19 +1085,17 @@
               <span x-show="s.model" class="text-gray-400" x-text="s.model?.split('/').pop()?.split('-').slice(0,3).join('-')"></span>
               <span x-text="fmtDate(s.first_ts)"></span>
               <span x-text="Math.round(s.transcript_size/1024) + ' KB'"></span>
-              <!-- Skill tags -->
-              <template x-for="sk in (s.skills_used||[]).slice(0,3)" :key="sk">
+              <template x-for="sk in s.skills_used.slice(0,3)" :key="sk">
                 <span class="bg-blue-50 text-blue-600 rounded px-1" x-text="sk"></span>
               </template>
-              <span x-show="(s.skills_used||[]).length > 3" class="text-gray-300" x-text="'+' + ((s.skills_used||[]).length - 3)"></span>
-              <template x-for="m in (s.memory_ops||[]).slice(0,3)" :key="m.name+m.operation">
+              <span x-show="s.skills_used.length > 3" class="text-gray-300" x-text="'+' + (s.skills_used.length - 3)"></span>
+              <template x-for="m in s.memory_ops.slice(0,3)" :key="m.name+m.operation">
                 <span class="rounded px-1" :class="memOpClass(m.operation)"
                       x-text="(m.operation==='read'?'↓':'↑')+m.name"></span>
               </template>
             </div>
-            <!-- Match snippets (VS Code-style) -->
-            <div x-show="s.match_snippets?.length" class="mt-1 space-y-0.5">
-              <template x-for="(snip, si) in (s.match_snippets||[])" :key="si">
+            <div x-show="s.match_snippets.length" class="mt-1 space-y-0.5">
+              <template x-for="(snip, si) in s.match_snippets" :key="si">
                 <div class="text-[11px] text-gray-500 bg-gray-50 rounded px-2 py-0.5 font-mono truncate"
                      x-text="snip"></div>
               </template>
@@ -1221,11 +1161,7 @@
 
 <script>
 // When the board is published behind the password gate (core/auth.py), an
-// expired cookie turns every /api/* call into a 401. The call sites below all
-// go straight to r.json(), so without this they'd fail on parsing HTML-less
-// error bodies and the board would just sit there looking broken. Wrapping
-// fetch once puts the redirect in one place instead of at fourteen call sites
-// and any added later.
+// expired cookie turns every /api/* call into a 401: go to the login page.
 (function () {
   const inner = window.fetch;
   window.fetch = async function (...args) {
@@ -1244,6 +1180,10 @@
 // matches when searching.
 const HISTORY_LIMIT = 20;
 
+// How many trailing timeline events are rendered at first, and how many more each
+// "load earlier" adds.
+const EVENTS_PAGE = 200;
+
 // How old this board's snapshot may get, in seconds, before the header says
 // its cards are not refreshing (see staleFor). The server rebuilds every 2s
 // and a build takes well under a second, so this much means it is stuck
@@ -1257,7 +1197,8 @@ const STALE_SNAPSHOT_S = 15;
 // no recorded start time).
 const byStartedAt = (a, b) => (a.started_at || 0) - (b.started_at || 0) || a.pid - b.pid;
 
-// Waiting on a person: a prompt to approve, or a question asked of them.
+// Waiting on a person: a prompt to approve, or a question asked of them. (Markup sees
+// this script's top-level names too.)
 const needsYou = (w) => w.triage === 'waiting_perm' || w.triage === 'asking';
 
 // A prompt someone typed: a non-empty user row the harness didn't inject (a
@@ -1265,18 +1206,19 @@ const needsYou = (w) => w.triage === 'waiting_perm' || w.triage === 'asking';
 const isTypedPrompt = (ev) => ev.kind === 'user_text' && !ev.extra?.meta && !!(ev.text || '').trim();
 
 // How the timeline draws each kind of event: the colour of its left rule, its
-// badge (colour, text, hover title), and whether it has a body of its own —
-// the rest show their text in the clamped block at the bottom of the row, under
-// the detail line skill and memory rows add. Whole class names, so Tailwind's
-// scan of the page finds them. A kind not listed gets EV_KIND_OTHER.
+// badge (colour, text, hover title), and its body: `prose`, the classes of a text
+// shown in full; `ownBody`, markup of its own; neither, the clamped block at the
+// bottom of the row, under the detail line skill and memory rows add. Whole class
+// names, so Tailwind's scan of the page finds them. A kind not listed gets
+// EV_KIND_OTHER.
 const toolLabel = (prefix) => (ev) => prefix + (ev.tool ?? '');
 const EV_KIND_OTHER = {
   border: '', badge: 'text-gray-500', ownBody: false,
   label: (ev) => ev.kind.replace('_text', '').replace('tool_result', 'result'),
 };
 const EV_KINDS = Object.fromEntries(Object.entries({
-  user_text: { border: 'border-blue-400', badge: 'text-blue-600 text-gray-500', ownBody: true },
-  assistant_text: { border: 'border-emerald-400', badge: 'text-emerald-600 text-gray-500', ownBody: true },
+  user_text: { border: 'border-blue-400', badge: 'text-blue-600 text-gray-500', prose: 'text-gray-800' },
+  assistant_text: { border: 'border-emerald-400', badge: 'text-emerald-600 text-gray-500', prose: 'text-gray-700' },
   tool_use: { border: 'border-amber-400', badge: 'text-amber-600 text-gray-500', ownBody: true,
               label: (ev) => ev.tool },
   tool_result: { border: 'border-gray-300' },
@@ -1289,7 +1231,8 @@ const EV_KINDS = Object.fromEntries(Object.entries({
   model: { border: 'border-violet-500', badge: 'text-violet-600', ownBody: true, label: () => '🔀 model' },
   // The recap Claude writes when you've been away: where the session got to,
   // and what it wants next.
-  recap: { border: 'border-cyan-500', badge: 'text-cyan-700', ownBody: true, label: () => '📋 recap',
+  recap: { border: 'border-cyan-500', badge: 'text-cyan-700', prose: 'text-cyan-900 bg-cyan-50 rounded px-2 py-1.5',
+           label: () => '📋 recap',
            title: 'Claude 在你离开后写的进度小结（transcript 里的 away_summary）' },
 }).map(([kind, k]) => [kind, { ...EV_KIND_OTHER, ...k }]));
 
@@ -1307,22 +1250,23 @@ function fleet() {
     // page's clock when it said so (_noteSnapshotAge, staleFor).
     snapshotAge: 0,
     _snapshotAgeAt: Date.now(),
-    counts: { total: 0, busy: 0, waiting: 0, idle: 0 },
+    counts: { busy: 0, waiting: 0, idle: 0 },
     statusFilter: '',
-    boardView: 'all',
-    readReplies: {},
+    boardView: localStorage.getItem('fleet_view') === 'inbox' ? 'inbox' : 'all',
+    // readKey -> the reply_cursor last read in this browser.
+    readReplies: JSON.parse(localStorage.getItem('fleet_read_replies') || '{}'),
     // Browser notifications (notifyChanges): on in this browser, and each card's last triage.
-    notifyOn: false,
+    notifyOn: localStorage.getItem('fleet_notify') === '1'
+      && typeof Notification !== 'undefined' && Notification.permission === 'granted',
     _triageSeen: null,
     // Show only one machine's cards. '' = every machine.
     hostFilter: '',
-    // This board's own host label, and the peer health rows it reports.
+    // This board's own host label.
     localHost: '',
-    peers: [],
     // Boards that poll this one as a peer (snapshot.polled_by).
     polledBy: [],
-    // Every machine this board is showing, one row each (see _hostRows).
-    // Kept rather than derived on read: every card and the spawn picker ask.
+    // One row per machine (_hostRows). Kept rather than derived on read: every card
+    // and the spawn picker ask.
     hosts: [],
     searchQuery: '',
     searchResults: null,
@@ -1331,18 +1275,17 @@ function fleet() {
     searchError: '',
     expandedKey: null,
     expandedHistoryId: null,
-    // Last-seen updated_at of the open live timeline; lets applySnapshot detect
-    // new activity (e.g. the assistant replied) and auto-refresh the timeline.
+    // updated_at of the open live card when its timeline was last asked for: a
+    // snapshot that moves it refreshes the timeline (applySnapshot).
     expandedUpdatedAt: null,
-    timelineData: null,
+    // What the panel shows (openers fill it); no events while it is closed.
+    timelineData: { events: [] },
     timelineStatus: '',
     _timelineVersion: 0,
-    // How many trailing timeline events to actually render. A long session has
-    // 1000+ events and the poller replaces timelineData every few seconds, so
-    // rendering the whole list means rebuilding every row on each refresh —
-    // that, not the fetch, is what makes the page janky. "Load earlier" grows
-    // this window on demand.
-    timelineWindow: 200,
+    // How many trailing timeline events to render. A long session has 1000+ and the
+    // poller replaces timelineData every few seconds; rebuilding every row each time,
+    // not the fetch, is what makes the page janky.
+    timelineWindow: EVENTS_PAGE,
     // Per-event "show the whole thing" state for clamped tool-result rows,
     // keyed by the event's absolute index (stable: events only get appended).
     eventExpanded: {},
@@ -1350,8 +1293,7 @@ function fleet() {
     toasts: [],
     toastSeq: 0,
     evtSource: null,
-    // Pending SSE reconnect, so a burst of onerror firings schedules one retry
-    // rather than one per firing.
+    // Pending SSE reconnect.
     _reconnectTimer: null,
     // Watchdog for a stream that is connected but delivering nothing, and the
     // polling fallback it turns on. See _openEvents.
@@ -1371,10 +1313,10 @@ function fleet() {
     memoryDetail: null,
     skillDetail: null,
     showPlanHistory: false,
-    expandedSkill: null,
-    skillSessions: {},
-    expandedMemory: null,
-    memorySessions: {},
+    // The expanded row of the Skills and the Memory panel, and the sessions loaded
+    // for each row so far (toggleSessions).
+    openRow: { skills: null, memory: null },
+    rowSessions: { skills: {}, memory: {} },
     tmuxAvailable: false,
     showSpawn: false,
     // The agents a spawn can start, and how the picked one's button reads.
@@ -1387,8 +1329,8 @@ function fleet() {
     spawnCwd: '',
     spawnCwdSelect: '',
     spawning: false,
-    // Machine the spawn runs on — this board's own host until the user picks
-    // another. Only meaningful when peers are configured (see `hosts`).
+    // Machine the spawn runs on: set by the first snapshot (applySnapshot), then the
+    // user's pick.
     spawnHost: '',
     spawnOtherDirs: { host: '', paths: [] },
     showUsage: false,
@@ -1420,6 +1362,9 @@ function fleet() {
       localStorage.setItem('collapsedRepos', JSON.stringify(this.collapsedRepos));
     },
 
+    get proseStyle() {
+      return `font-size:${this.assistantFontPx}px; line-height:1.5`;
+    },
     setAssistantFont(delta) {
       this.assistantFontPx = Math.min(28, Math.max(10, this.assistantFontPx + delta));
       localStorage.setItem('assistantFontPx', this.assistantFontPx);
@@ -1434,20 +1379,13 @@ function fleet() {
       e.clipboardData.setData('text/plain', text);
     },
 
-    // Every machine this board is showing: its own first, then each configured
-    // peer. Peers appear even while offline — a machine whose board died should
-    // read as "no answer from 75", not quietly vanish from the header.
-    _hostRows() {
-      const counts = {};
-      for (const w of this.windows) counts[w.host] = (counts[w.host] || 0) + 1;
-      const rows = [{ host: this.localHost, online: true, stale: false, error: null,
-                      count: counts[this.localHost] || 0 }];
-      for (const p of this.peers) {
-        rows.push({ host: p.host, online: !!p.online, stale: !!p.stale, error: p.error,
-                    via: p.via || '', count: counts[p.host] || 0 });
-      }
-      // By label, this board's own among the rest (plain compare, as peers.py sorts).
-      return rows.filter(r => r.host).sort((a, b) => (a.host > b.host) - (a.host < b.host));
+    // Every machine this board is showing, by label (plain compare, as peers.py sorts).
+    // Offline peers too: a machine whose board died should read as "no answer from
+    // 75", not quietly vanish from the header.
+    _hostRows(peers) {
+      return [{ host: this.localHost, online: true }, ...peers].filter(r => r.host)
+        .sort((a, b) => (a.host > b.host) - (a.host < b.host))
+        .map(r => ({ ...r, count: this.windows.filter(w => w.host === r.host).length }));
     },
 
     // The distinct directories of the cards `keep` accepts, in card order.
@@ -1456,37 +1394,28 @@ function fleet() {
       for (const w of this.windows) if (w.cwd && keep(w)) seen.add(w.cwd);
       return [...seen];
     },
-    // The machine a spawn runs on: the picked one, else this board's own.
-    get spawnTarget() {
-      return this.spawnHost || this.localHost;
-    },
     // Directories to offer when spawning. Scoped to the machine the spawn will
     // run on: another host's paths may not exist there, and a spawn into a
     // missing directory is a confusing failure.
     get recentCwds() {
-      const host = this.spawnTarget;
-      const multi = this.hosts.length > 1;
-      return this._cwds(w => !multi || w.host === host);
+      return this._cwds(w => w.host === this.spawnHost);
     },
     // Other machines' card directories that the spawn host confirmed it has
     // (refreshSpawnDirs) — most live on the shared mount, so a fresh machine
     // with no cards of its own still gets a list to pick from.
     get otherCwds() {
-      const host = this.spawnTarget;
-      if (this.spawnOtherDirs.host !== host) return [];
+      if (this.spawnOtherDirs.host !== this.spawnHost) return [];
       const recent = new Set(this.recentCwds);
       return this.spawnOtherDirs.paths.filter(d => !recent.has(d));
     },
     async refreshSpawnDirs() {
       if (this.hosts.length < 2) return;
-      const host = this.spawnTarget;
+      const host = this.spawnHost;
       const paths = this._cwds(w => w.host !== host);
       const d = paths.length ? await this.apiPost('/api/spawn-dirs', { paths, host })
                              : { ok: true, paths: [] };
       // The answer is for the host asked; drop it if the picker moved on meanwhile.
-      if (d.ok && host === this.spawnTarget) {
-        this.spawnOtherDirs = { host, paths: d.paths || [] };
-      }
+      if (d.ok && host === this.spawnHost) this.spawnOtherDirs = { host, paths: d.paths };
     },
 
     // Every machine's usage is read on its own board, Claude's and Codex's at
@@ -1581,7 +1510,7 @@ function fleet() {
     },
     setBoardView(view) {
       this.boardView = view;
-      try { localStorage.setItem('fleet_view', view); } catch (e) {}
+      localStorage.setItem('fleet_view', view);
     },
     readKey(w) {
       return JSON.stringify([w.host || '', w.platform || 'claude', w.session_id]);
@@ -1593,21 +1522,15 @@ function fleet() {
     markRead(w) {
       if (!this.isUnread(w)) return;
       this.readReplies[this.readKey(w)] = w.reply_cursor;
-      try { localStorage.setItem('fleet_read_replies', JSON.stringify(this.readReplies)); } catch (e) {}
-    },
-    restoreReadReplies(raw) {
-      try {
-        const saved = JSON.parse(raw || '{}');
-        this.readReplies = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-      } catch (e) { this.readReplies = {}; }
+      localStorage.setItem('fleet_read_replies', JSON.stringify(this.readReplies));
     },
     // Only a successfully loaded, current reply actually reached on screen is read.
     // Opening a loading panel, a background tab or an older scroll position isn't enough.
     markTimelineRead() {
       if (!this.timelineOpen || this.timelineStatus || document.hidden) return;
-      const w = this.windows.find(w => w.key === this.expandedKey);
-      if (!w || !this.isUnread(w) || w.peer_stale || this.timelineData?.session_id !== w.session_id
-          || this.timelineData?.reply_cursor !== w.reply_cursor) return;
+      const w = this.openCard;
+      if (!w || !this.isUnread(w) || w.peer_stale || this.timelineData.session_id !== w.session_id
+          || this.timelineData.reply_cursor !== w.reply_cursor) return;
       const end = this.$refs.timelineEnd;
       if (!end || !end.getClientRects().length) return;
       const r = end.getBoundingClientRect();
@@ -1626,7 +1549,11 @@ function fleet() {
       return t.startsWith(p) && t.length > p.length ? t.slice(p.length) : t;
     },
     get timelineOpen() {
-      return !!this.timelineData && (this.expandedKey !== null || !!this.expandedHistoryId);
+      return this.expandedKey !== null || !!this.expandedHistoryId;
+    },
+    // The live card whose timeline is open.
+    get openCard() {
+      return this.windows.find(w => w.key === this.expandedKey);
     },
     // Internal `.slock` agent sub-sessions — rendered at the very bottom of the
     // page, separated from real user windows.
@@ -1634,23 +1561,21 @@ function fleet() {
       return this.windows.filter(w => w.hidden).sort(byStartedAt);
     },
 
-    // The trailing slice of the open timeline that actually gets rendered.
-    // `_idx` carries the index into the full events array so #tl-ev-<idx>
-    // anchors stay valid no matter where the window starts.
+    // The trailing slice of the open timeline that gets rendered. `_idx` is the index
+    // into the full events array: a row keeps its key wherever the window starts.
     get visibleEvents() {
-      const events = this.timelineData?.events || [];
+      const { events } = this.timelineData;
       const start = Math.max(0, events.length - this.timelineWindow);
       return events.slice(start).map((ev, i) => ({ ...ev, _idx: start + i }));
     },
     get hiddenEventCount() {
-      return Math.max(0, (this.timelineData?.events || []).length - this.timelineWindow);
+      return Math.max(0, this.timelineData.events.length - this.timelineWindow);
     },
     // An Edit row the backend shaped into a diff. An Edit call with neither
     // string still falls through to the generic k=v row.
     isEditDiff(ev) {
       return ev.kind === 'tool_use' && ev.tool === 'Edit' && !!ev.extra?.diff;
     },
-    needsYou(w) { return needsYou(w); },
     evKind(ev) {
       return EV_KINDS[ev.kind] || EV_KIND_OTHER;
     },
@@ -1663,17 +1588,10 @@ function fleet() {
     },
 
     init() {
-      try {
-        this.restoreReadReplies(localStorage.getItem('fleet_read_replies'));
-        this.boardView = localStorage.getItem('fleet_view') === 'inbox' ? 'inbox' : 'all';
-      } catch (e) {}
+      // Read in another tab of this browser; a null key is storage cleared.
       window.addEventListener('storage', e => {
-        if (e.key === 'fleet_read_replies' || e.key === null) this.restoreReadReplies(e.newValue);
+        if (e.key === 'fleet_read_replies' || e.key === null) this.readReplies = JSON.parse(e.newValue || '{}');
       });
-      try {
-        this.notifyOn = localStorage.getItem('fleet_notify') === '1'
-          && typeof Notification !== 'undefined' && Notification.permission === 'granted';
-      } catch (e) {}
       this._fetchSnapshot();
       this.loadHistory();
       // ?snapshot renders a one-shot static view (no live SSE) — handy for
@@ -1688,8 +1606,7 @@ function fleet() {
       // Esc keeps its normal meaning inside text fields / pickers.
       window.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape' || this.expandedKey === null || !this.tmuxAvailable) return;
-        const t = e.target;
-        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
         this.sendEscape(this.expandedKey);
       });
       // Poll the open live timeline every 2.5s. SSE only fires on state changes,
@@ -1711,7 +1628,7 @@ function fleet() {
       try {
         const r = await fetch('/api/windows');
         if (r.ok) {
-          this._noteSnapshotAge(parseFloat(r.headers.get('X-Snapshot-Age')));
+          this._noteSnapshotAge(Number(r.headers.get('X-Snapshot-Age')));
           this._applySnapshotText(await r.text());
         }
       } catch (e) { /* transient; the next snapshot catches up */ }
@@ -1730,16 +1647,12 @@ function fleet() {
 
     // Open the snapshot stream that feeds the card list.
     //
-    // A stream can also fail without ever erroring: some proxies buffer a
-    // streaming response instead of passing it through, and a Cloudflare quick
-    // tunnel does exactly that — the headers arrive, then not one body byte
-    // until the stream closes. To the browser that connection looks open and
-    // healthy, onerror never fires, and the cards silently sit at whatever the
-    // page loaded with while everything fetched normally (the open timeline,
-    // which polls) keeps updating. So don't take "connected" for delivering:
-    // arm a watchdog, and if no event shows up, poll the same snapshot over
-    // plain requests, which proxies do pass through. The stream stays open —
-    // if it ever starts delivering, the polling stops again.
+    // A stream can also fail without ever erroring: a Cloudflare quick tunnel
+    // buffers a streaming response — the headers arrive, then not one body byte
+    // until the stream closes — and to the browser that connection looks healthy.
+    // So a watchdog polls the same snapshot over plain requests, which proxies do
+    // pass through, while no event shows up. The stream stays open; if it ever
+    // starts delivering, the polling stops again.
     _openEvents() {
       if (this.evtSource) this.evtSource.close();
       this.evtSource = new EventSource('/api/events');
@@ -1755,13 +1668,10 @@ function fleet() {
       // mid-refresh keeps heartbeating over the same cards.
       this.evtSource.addEventListener('heartbeat', (e) => {
         this._noteStreamAlive();
-        try { this._noteSnapshotAge(JSON.parse(e.data).age); } catch (err) { /* no age */ }
+        this._noteSnapshotAge(JSON.parse(e.data).age);
       });
       this.evtSource.onerror = () => {
-        // onerror fires once per failed connection attempt, so without this
-        // guard a flapping phone connection stacks a new timer — and now a
-        // new server round trip — on every firing, while the streams they
-        // opened are never closed.
+        // onerror fires once per failed connection attempt; one retry is enough.
         if (this._reconnectTimer) return;
         this._reconnectTimer = setTimeout(() => {
           this._reconnectTimer = null;
@@ -1787,10 +1697,8 @@ function fleet() {
       this._armStreamWatchdog(45000);
     },
 
-    // An age the server reported for its snapshot. Anything else — a header
-    // or heartbeat from a board too old to send one — leaves the last one.
+    // An age the server reported for its snapshot.
     _noteSnapshotAge(age) {
-      if (typeof age !== 'number' || !(age >= 0)) return;
       this.snapshotAge = age;
       this._snapshotAgeAt = Date.now();
     },
@@ -1834,8 +1742,7 @@ function fleet() {
     notifyChanges(windows) {
       const seen = this._triageSeen;
       this._triageSeen = Object.fromEntries(windows.map(w => [w.key, w.triage]));
-      if (!seen || !this.notifyOn || typeof Notification === 'undefined'
-          || Notification.permission !== 'granted') return;
+      if (!seen || !this.notifyOn) return;
       const say = { waiting_perm: '要你批准', asking: '在问你', completed: '做完了', stalled: '卡住了' };
       for (const w of windows) {
         const was = seen[w.key];
@@ -1851,17 +1758,16 @@ function fleet() {
       if (this.notifyOn) { this.notifyOn = false; }
       else if (typeof Notification === 'undefined') { alert('这个浏览器不支持通知（或页面不是 https）'); return; }
       else { this.notifyOn = (await Notification.requestPermission()) === 'granted'; }
-      try { localStorage.setItem('fleet_notify', this.notifyOn ? '1' : ''); } catch (e) {}
+      localStorage.setItem('fleet_notify', this.notifyOn ? '1' : '');
     },
 
     applySnapshot(snap) {
-      this.windows = snap.windows || [];
+      this.windows = snap.windows;
       this.notifyChanges(this.windows);
       this.now = this._snapAt = Date.now();
       if (snap.host) this.localHost = snap.host;
-      this.peers = snap.peers || [];
       this.polledBy = snap.polled_by || [];
-      this.hosts = this._hostRows();
+      this.hosts = this._hostRows(snap.peers || []);
       if (!this.spawnHost) {
         // FLEET_SPAWN_HOST when this board shows that machine, else this board's own.
         const pref = snap.spawn_host;
@@ -1869,17 +1775,12 @@ function fleet() {
       }
       this.gpus = snap.gpus || [];
       if (this.showUsage) this.loadUsage(true);
-      this.counts = snap.counts || this.counts;
+      this.counts = snap.counts;
       if ('tmux_available' in snap) this.tmuxAvailable = !!snap.tmux_available;
-      // If a live session's timeline is open and its activity advanced (the
-      // assistant replied, a tool ran, etc.), re-fetch the timeline so the user
-      // sees the new events without reopening the panel.
-      if (this.expandedKey !== null) {
-        const w = this.windows.find((x) => x.key === this.expandedKey);
-        if (w && w.updated_at !== this.expandedUpdatedAt) {
-          this.expandedUpdatedAt = w.updated_at;
-          this.refreshTimeline();
-        }
+      const w = this.openCard;
+      if (w && w.updated_at !== this.expandedUpdatedAt) {
+        this.expandedUpdatedAt = w.updated_at;
+        this.refreshTimeline();
       }
       this.$nextTick(() => this.markTimelineRead());
     },
@@ -1942,10 +1843,10 @@ function fleet() {
     // Widen the rendered window backwards, keeping the reader's position: rows
     // are prepended above, so restore scrollTop by distance-from-bottom rather
     // than by absolute offset.
-    loadEarlierEvents(step = 200) {
+    loadEarlierEvents() {
       const el = this.$refs.eventsList;
       const fromBottom = el ? el.scrollHeight - el.scrollTop : null;
-      this.timelineWindow += step;
+      this.timelineWindow += EVENTS_PAGE;
       this.$nextTick(() => {
         const e = this.$refs.eventsList;
         if (e && fromBottom !== null) e.scrollTop = e.scrollHeight - fromBottom;
@@ -2054,7 +1955,7 @@ function fleet() {
       return s + 's';
     },
 
-    // Render a YYYY-MM-DD date from either an epoch-ms number or an ISO string.
+    // A YYYY-MM-DD date: Claude's history.jsonl has epoch ms, Codex and OpenCode ISO strings.
     fmtDate(ts) {
       if (ts == null || ts === '') return '';
       if (typeof ts === 'number') {
@@ -2109,21 +2010,22 @@ function fleet() {
       } catch { return null; }
     },
 
-    // POST one action and toast how it went: `ok` on success — a string, or a
-    // function of the response for a toast that reports what came back — and
-    // `fail` + the error otherwise. With `busy` (a per-card flag map, or the
+    // POST one action and toast how it went: `ok` on success — a string, a function
+    // of the response for a toast that reports what came back, or absent for none —
+    // and `fail` + the error otherwise. With `busy` (a per-card flag map, or the
     // component itself for a flag of its own) and `key`, the action is skipped
     // while that flag is up and holds it until the answer is in, so a double
     // click sends once and the button can show it's working. Resolves to the
     // response, or to nothing when skipped.
-    async act(url, { body, ok, fail, busy, key } = {}) {
+    async act(url, { body, ok, fail, busy, key }) {
       if (busy) {
         if (busy[key]) return;
         busy[key] = true;
       }
       try {
         const d = await this.apiPost(url, body);
-        this.toast(d.ok ? (typeof ok === 'function' ? ok(d) : ok) : fail + (d.error || ''));
+        const said = !d.ok ? fail + (d.error || '') : typeof ok === 'function' ? ok(d) : ok;
+        if (said) this.toast(said);
         return d;
       } finally {
         if (busy) busy[key] = false;
@@ -2154,9 +2056,8 @@ function fleet() {
       return s ? s.replace(',', '') + ' ET' : (ts?.slice(0, 19) || '');
     },
 
-    // Where a loop banner's cadence comes from. Worth spelling out on hover:
-    // "尚未排期" is the honest reading of a /loop nobody has scheduled yet, and
-    // it looks identical to a loop that quietly failed to start.
+    // Where a loop banner's cadence comes from. A /loop nobody has scheduled yet
+    // ("尚未排期") looks identical to one that quietly failed to start.
     loopSourceHint(loop) {
       if (!loop) return '';
       if (loop.source === 'cron') return 'CronCreate 注册的定时循环';
@@ -2165,9 +2066,8 @@ function fleet() {
       return '发起过 /loop · 还没看到它排期';
     },
 
-    async focusWindow(key) {
-      const d = await this.apiPost(`/api/windows/${key}/focus`);
-      if (!d.ok) this.toast('Focus failed: ' + (d.error || ''));
+    focusWindow(key) {
+      return this.act(`/api/windows/${key}/focus`, { fail: 'Focus failed: ' });
     },
 
     btwKey(w) {
@@ -2181,13 +2081,13 @@ function fleet() {
     },
     // Only an archived aside has a dismiss button, so w.btw.id is set.
     async dismissBtw(w) {
-      const d = await this.apiPost(`/api/windows/${w.key}/btw/dismiss`, { id: w.btw.id });
+      const d = await this.act(`/api/windows/${w.key}/btw/dismiss`,
+                               { body: { id: w.btw.id }, fail: 'Dismiss failed: ' });
       if (d.ok) w.btw = null;  // optimistic; the next snapshot agrees
-      else this.toast('Dismiss failed: ' + (d.error || ''));
     },
 
     async spawnSession() {
-      const cwd = (this.spawnCwd && this.spawnCwd.trim()) || this.spawnCwdSelect;
+      const cwd = this.spawnCwd.trim() || this.spawnCwdSelect;
       if (!cwd) { this.toast('Pick or type a directory'); return; }
       const { spawnPlatform: platform, spawnHost: host } = this;
       const d = await this.act('/api/windows/create', {
@@ -2209,31 +2109,29 @@ function fleet() {
 
     // Most recent prompt the user typed into this session (isTypedPrompt).
     lastUserPrompt() {
-      const ev = (this.timelineData?.events || []).findLast(isTypedPrompt);
+      const ev = this.timelineData.events.findLast(isTypedPrompt);
       return ev ? ev.text.trim() : '';
     },
 
-    // Newest assistant text since that prompt. Stops at the prompt: a reply from
-    // before it would read as the answer to it, and while Claude is still on
-    // tools there's nothing to show yet.
+    // Newest assistant text since that prompt; a reply from before it would read as
+    // the answer to it.
     lastAssistantReply() {
-      const ev = (this.timelineData?.events || []).findLast(
+      const ev = this.timelineData.events.findLast(
         e => isTypedPrompt(e) || (e.kind === 'assistant_text' && (e.text || '').trim()));
       return ev?.kind === 'assistant_text' ? ev.text.trim() : '';
     },
 
     sendClear(key) {
-      // Dedicated endpoint: sends /clear AND (for Codex, whose /clear leaves the
-      // rollout file intact) blanks the card's pre-clear preview server-side.
+      // Its own endpoint, not a /clear prompt: Codex's /clear leaves the rollout file
+      // intact, so the server also hides what came before it.
       return this.act(`/api/windows/${key}/clear`,
                       { ok: 'Sent /clear', fail: 'Clear failed: ', busy: this.promptSending, key });
     },
 
-    // A card button's canned prompt (Commit), held under the same
-    // per-card flag as Send so it can't interleave with a typed prompt.
-    sendCanned(key, text, what) {
+    // Held under the same per-card flag as Send, so it can't interleave with a typed prompt.
+    sendCommit(key) {
       return this.act(`/api/windows/${key}/prompt`,
-                      { body: { text }, ok: 'Sent ' + text, fail: what + ' failed: ',
+                      { body: { text: 'commit and push' }, ok: 'Sent commit and push', fail: 'Commit failed: ',
                         busy: this.promptSending, key });
     },
 
@@ -2289,9 +2187,7 @@ function fleet() {
     // follows (next question, toggled checkbox, menu gone) 400ms later. `sent`
     // toasts a press that landed; `always` refreshes after a failed one too.
     async pressKey(key, keys, { sent, always } = {}) {
-      const d = await this.apiPost(`/api/windows/${key}/keys`, { keys });
-      if (!d.ok) this.toast('Failed: ' + (d.error || ''));
-      else if (sent) this.toast(sent);
+      const d = await this.act(`/api/windows/${key}/keys`, { body: { keys }, ok: sent, fail: 'Failed: ' });
       if (d.ok || always) setTimeout(() => this.refreshTimeline(), 400);
     },
     // Interrupt whatever the session is doing — same as pressing Esc in the terminal.
@@ -2304,24 +2200,24 @@ function fleet() {
                       { ok: (d) => 'Closed ' + (d.name || key), fail: 'Failed: ' });
     },
 
-    // A different session is going into the timeline panel: drop the view
-    // state that belonged to the last one.
-    _resetTimeline() {
+    // Turn the timeline panel to live card `key`, to archived session `historyId`,
+    // or to neither (closed), dropping the view state that belonged to the last one.
+    _switchTimeline(key = null, historyId = null) {
       this._timelineFetch?.controller.abort();
       this._timelineFetch = null;
       this._timelineVersion++;
-      this.timelineData = null;
+      this.expandedKey = key;
+      this.expandedHistoryId = historyId;
+      this.timelineData = { events: [] };
       this.timelineStatus = '';
       this.planData = null;
       this.skillDetail = null;
-      this.timelineWindow = 200; // fresh session: back to the trailing window
+      this.timelineWindow = EVENTS_PAGE;
       this.eventExpanded = {};   // indices belong to the old session's events
       this._timelineSig = null;  // force the first refresh to render this session
     },
     closeTimeline() {
-      this._resetTimeline();
-      this.expandedKey = null; this.expandedHistoryId = null; this.expandedUpdatedAt = null;
-      this.timelineData = null;
+      this._switchTimeline();
     },
     // Bring the freshly loaded panel into view, scrolled to its newest event.
     _revealTimeline() {
@@ -2333,14 +2229,10 @@ function fleet() {
 
     async toggleExpand(key) {
       if (this.expandedKey === key) { this.closeTimeline(); return; }
-      this._resetTimeline();
+      this._switchTimeline(key);
       this.showPlanHistory = false;
-      this.expandedKey = key;
-      this.expandedHistoryId = null;
-      // Baseline the activity marker so the next bump (assistant reply, tool
-      // call) triggers an auto-refresh via applySnapshot.
-      this.expandedUpdatedAt = this.windows.find((w) => w.key === key)?.updated_at ?? null;
-      const w = this.windows.find((w) => w.key === key);
+      const w = this.openCard;
+      this.expandedUpdatedAt = w?.updated_at;
       this.timelineData = { project_name: w?.project_name, session_id: w?.session_id,
                             platform: w?.platform, events: [] };
       this.timelineStatus = '加载中…';
@@ -2350,37 +2242,25 @@ function fleet() {
       if (version === this._timelineVersion) this._revealTimeline();
     },
 
-    async openTimelineForSession(sessionId) {
-      const w = this.windows.find(w => w.session_id === sessionId);
-      if (w) this.toggleExpand(w.key);
-      else await this.openHistoryTimeline(sessionId);
-      this.searchResults = null;
-    },
-
     async doSearch() {
       if (!this.searchQuery.trim()) { this.searchResults = null; return; }
       const d = await this.apiGet(`/api/search?q=${encodeURIComponent(this.searchQuery)}&limit=40`);
-      if (d) { this.searchResults = d.hits || []; this.searchError = d.error || ''; }
+      if (d) { this.searchResults = d.hits; this.searchError = d.error || ''; }
     },
 
-    // The archive runs to four figures and nobody pages through it — the rows
-    // worth a click are the ones near the top, and search covers the rest. One
-    // page of HISTORY_LIMIT, no pager. `total` still comes back, so the header
-    // can say how much is being held back.
     async loadHistory() {
       const q = this.historyQuery ? `&q=${encodeURIComponent(this.historyQuery)}` : '';
       const d = await this.apiGet(`/api/history?page=1&limit=${HISTORY_LIMIT}${q}`);
       if (!d) return;
-      this.historySessions = d.sessions || [];
-      this.historyTotal = d.total || 0;
+      this.historySessions = d.sessions;
+      this.historyTotal = d.total;
     },
 
+    // Open a session by id: its card's timeline if it is live, else the archive's.
     async openHistoryTimeline(sessionId) {
       const live = this.windows.find(w => w.session_id === sessionId);
-      if (live) return this.toggleExpand(live.key);
-      this._resetTimeline();
-      this.expandedKey = null;
-      this.expandedHistoryId = sessionId;
+      if (live) { this.toggleExpand(live.key); return; }
+      this._switchTimeline(null, sessionId);
       const version = this._timelineVersion;
       this.timelineData = { session_id: sessionId, events: [] };
       this.timelineStatus = '加载中…';
@@ -2416,25 +2296,18 @@ function fleet() {
     },
 
     async showCurrentPlan() {
-      // For active windows use /api/windows/{pid}/plan; for history sessions
-      // fall back to scanning plan_history for the latest write content.
       if (this.expandedKey) {
         const d = await this.apiGet(`/api/windows/${this.expandedKey}/plan`);
-        this.planData = d?.plan ? d : null;
-      } else {
-        // history session: reconstruct latest from plan_history
-        const writes = (this.timelineData?.plan_history || []).filter(p => p.operation === 'write');
-        if (writes.length) {
-          const latest = writes[writes.length - 1];
-          this.planData = { plan: { name: latest.plan_file, content: latest.content } };
-        } else {
-          this.toast('No write snapshot available');
-        }
+        this.planData = d?.plan || null;
+        return;
       }
+      // An archived session's plan file may be gone: the last one it wrote.
+      const latest = this.timelineData.plan_history.findLast(p => p.operation === 'write');
+      if (latest) this.planData = { name: latest.plan_file, content: latest.content };
+      else this.toast('No write snapshot available');
     },
 
     async copyText(text) {
-      text = text || '';
       try {
         await navigator.clipboard.writeText(text);
       } catch (e) {
@@ -2456,22 +2329,19 @@ function fleet() {
       this.toast('Copied to clipboard');
     },
 
-    // Expand a Skills (`kind` 'skills') or Memory ('memory') row, loading the
-    // sessions that touched it the first time it opens.
-    async toggleUsage(kind, name) {
-      const [open, cache] = kind === 'skills' ? ['expandedSkill', 'skillSessions']
-                                              : ['expandedMemory', 'memorySessions'];
-      if (this[open] === name) { this[open] = null; return; }
-      this[open] = name;
-      if (!this[cache][name]) {
-        const d = await this.apiGet(`/api/${kind}/${encodeURIComponent(name)}/sessions`);
-        if (d) this[cache][name] = d.sessions || [];
-      }
+    // Expand a Skills or Memory row (`kind`: 'skills', 'memory'), loading the sessions
+    // that touched it the first time it opens.
+    async toggleSessions(kind, name) {
+      if (this.openRow[kind] === name) { this.openRow[kind] = null; return; }
+      this.openRow[kind] = name;
+      if (this.rowSessions[kind][name]) return;
+      const d = await this.apiGet(`/api/${kind}/${encodeURIComponent(name)}/sessions`);
+      if (d) this.rowSessions[kind][name] = d.sessions;
     },
 
     async loadSkills() {
       const d = await this.apiGet('/api/skills');
-      if (d) this.skillsList = d.skills || [];
+      if (d) this.skillsList = d.skills;
     },
 
     async loadMemory() {
@@ -2479,10 +2349,7 @@ function fleet() {
       if (d) this.memoryData = d;
     },
 
-    // Toasts carry a unique id and each schedules its OWN removal by that id.
-    // (Removing by array index broke overlapping toasts: the first removal
-    // shifted the survivors, the later timers spliced past the end, and the
-    // last toast — e.g. "Esc sent" — stayed on screen forever.)
+    // Removed by id: an index goes stale once an earlier toast is gone.
     toast(msg) {
       const id = ++this.toastSeq;
       this.toasts.push({ id, msg });
