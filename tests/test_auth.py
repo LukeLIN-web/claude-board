@@ -12,7 +12,9 @@ through the raw ASGI interface instead.
 import asyncio
 import unittest
 
+from fastapi import FastAPI
 from starlette.requests import Request
+from starlette.responses import RedirectResponse
 
 from core import auth
 
@@ -232,7 +234,6 @@ class ThrottleTests(unittest.TestCase):
 
 class CookieFlagTests(unittest.TestCase):
     def _cookie_header(self, request):
-        from starlette.responses import RedirectResponse
         resp = RedirectResponse("/", status_code=303)
         auth.set_session_cookie(resp, auth.Gate(password="pw"), request)
         return resp.headers["set-cookie"]
@@ -263,7 +264,6 @@ class InstallTests(unittest.TestCase):
     open."""
 
     def _install(self):
-        from fastapi import FastAPI
         app = FastAPI()
 
         @app.get("/api/windows")
@@ -293,7 +293,6 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(set(exempt), {"/login", "/logout"})
 
     def test_install_returns_a_gate_built_from_the_environment(self):
-        from fastapi import FastAPI
         gate = auth.install(FastAPI())
         self.assertIsInstance(gate, auth.Gate)
 

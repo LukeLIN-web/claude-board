@@ -52,11 +52,9 @@ def rg_command(query: str, *flags: str,
     transcript globs, so a glob among them takes precedence over those. Its
     first word is the name rg goes by: run it with executable=ripgrep().
 
-    The query is literal text (-F) handed over with -e. What gets typed into a
-    search box is words, not a regex: as a bare pattern `foo(` was a regex
-    parse error and found nothing, `a.b` also found `axb`, and `--resume` was
-    read as one of rg's own flags. Case is rg's smart case (-S), and `find`
-    places a match in the text by the same rule."""
+    The query is literal text (-F), handed over with -e: what gets typed into a
+    search box is words, `foo(` and `--resume` among them, not a regex or a flag.
+    Case is rg's smart case (-S), and `find` places a match by the same rule."""
     dirs = [str(d) for d in (PROJECTS_DIR, CODEX_SESSIONS_DIR) if d.exists()]
     if not dirs:
         return None
@@ -67,82 +65,52 @@ def rg_command(query: str, *flags: str,
 def find(text: str, query: str) -> Optional[re.Match]:
     """Where `query` first occurs in `text`, matched the way rg_command matches
     it: as literal text, under rg's smart case — any case while the query is
-    all lower case, exactly once it has a capital in it. An excerpt located
-    ignoring case put a search for "Edit" on the first "edit" in the line, not
-    on the "Edit" rg had matched."""
+    all lower case, exactly once it has a capital in it."""
     flags = 0 if any(c.isupper() for c in query) else re.IGNORECASE
     return re.search(re.escape(query), text, flags)
 
 
 def _extract_text(d: dict) -> str:
+    """What a transcript row says: the first block of it that says anything."""
     t = d.get("type")
-    msg = d.get("message") or {}
-    # Claude Code format
-    if t == "user":
-        content = msg.get("content")
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            for c in content:
-                if isinstance(c, dict) and c.get("type") == "text":
-                    return c.get("text") or ""
-                if isinstance(c, dict) and c.get("type") == "tool_result":
-                    val = c.get("content")
-                    if isinstance(val, list):
-                        return " ".join(x.get("text", "") for x in val if isinstance(x, dict))
-                    return str(val)
-        return ""
-    if t == "assistant":
-        content = msg.get("content")
-        if isinstance(content, list):
-            for c in content:
-                if isinstance(c, dict) and c.get("type") == "text":
-                    return c.get("text") or ""
-                if isinstance(c, dict) and c.get("type") == "tool_use":
-                    return f"<tool:{c.get('name')}>"
-        return ""
     # A prompt sent while the session was busy: Claude writes no user row for it
-    # (see transcripts._flatten_queued_prompt), so without these two the only
-    # hits for it are raw jsonl lines rendered as JSON.
+    # (see transcripts._flatten_queued_prompt), only these two.
     if t == "attachment":
         a = d.get("attachment") or {}
         return (a.get("prompt") or "") if a.get("type") == "queued_command" else ""
     if t == "queue-operation":
         return d.get("content") or ""
-    # Codex format
-    if t == "event_msg":
-        payload = d.get("payload") or {}
-        content = payload.get("content")
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            for c in content:
-                if isinstance(c, dict) and c.get("type") == "input_text":
-                    return c.get("text") or ""
+    if t in ("user", "assistant"):  # Claude Code
+        content = (d.get("message") or {}).get("content")
+    elif t in ("event_msg", "response_item"):  # Codex
+        content = (d.get("payload") or {}).get("content")
+    else:
         return ""
-    if t == "response_item":
-        payload = d.get("payload") or {}
-        content = payload.get("content")
-        if isinstance(content, list):
-            for c in content:
-                if isinstance(c, dict) and c.get("type") == "output_text":
-                    return (c.get("text") or "")[:500]
-        return ""
+    if t in ("user", "event_msg") and isinstance(content, str):
+        return content
+    for c in content if isinstance(content, list) else ():
+        kind = c.get("type") if isinstance(c, dict) else None
+        if kind == "text":
+            return c.get("text") or ""
+        if kind == "output_text":
+            return (c.get("text") or "")[:500]
+        if kind == "tool_use":
+            return f"<tool:{c.get('name')}>"
+        if kind == "tool_result":
+            val = c.get("content")
+            if isinstance(val, list):
+                return " ".join(x.get("text", "") for x in val if isinstance(x, dict))
+            return str(val)
     return ""
 
 
 def _extract_type_label(d: dict) -> str:
-    t = d.get("type", "")
-    if t == "attachment" and (d.get("attachment") or {}).get("type") == "queued_command":
-        return "user:queued"
+    """The kind of row, for one that _extract_text found a text in."""
+    t = d["type"]
     if t == "queue-operation":
         return f"queue:{d.get('operation', '')}"
-    if t == "event_msg":
-        role = (d.get("payload") or {}).get("role", "")
-        return f"codex:{role}" if role else "codex:event"
-    if t == "response_item":
-        return "codex:response"
-    return t or "unknown"
+    return {"attachment": "user:queued", "event_msg": "codex:event",
+            "response_item": "codex:response"}.get(t, t)
 
 
 def _row(raw: str) -> dict:
@@ -161,9 +129,7 @@ def _file_hits(path: Path, lines: dict[int, str], matched: list[int], query: str
     hits: list[dict] = []
     for line_no in matched:
         d = rows[line_no]
-        text = _extract_text(d).strip()
-        if not text:
-            text = lines[line_no].strip()[:200]
+        text = _extract_text(d).strip() or lines[line_no].strip()[:200]
         context: list[dict] = []
         for i in range(max(1, line_no - _CONTEXT_LINES), line_no + _CONTEXT_LINES + 1):
             ctx = _extract_text(rows.get(i) or {}).strip()
@@ -205,11 +171,8 @@ def _newest_files(query: str, limit: int, deadline: float) -> dict[str, float]:
                 continue
     newest: dict[str, float] = {}
     for path in sorted(mtimes, key=mtimes.__getitem__, reverse=True):
-        # Projects filtered out by CLAUDE_FLEET_CWD_INCLUDE/EXCLUDE are judged
-        # on the cwd the transcript records (its projects/<slug> name is
-        # lossy) — a Codex rollout's included, in its session_meta. Skipped
-        # here, before the cut, or a host that hides its busiest projects would
-        # fill all `limit` places with files that yield nothing.
+        # Skipped before the cut, or a host that hides its busiest projects
+        # would fill all `limit` places with files that yield nothing.
         if not sessions.transcript_visible(path):
             continue
         newest[path] = mtimes[path]
@@ -223,23 +186,16 @@ def search(query: str, limit: int = 60) -> list[dict]:
     _HITS_PER_FILE of them from any one transcript.
 
     Raises OSError when rg cannot start and subprocess.TimeoutExpired when it
-    runs past _TIMEOUT. Either had come back as no hits, which a search box
-    shows as "0 hits" — on a host without rg, the answer to every query."""
+    runs past _TIMEOUT: neither is "0 hits"."""
     if not query.strip():
         return []
     deadline = time.monotonic() + _TIMEOUT
 
-    # The newest hits, without reading every hit there is. rg searches files
-    # in parallel and prints each as its thread finishes, so the first
-    # `limit` hits it printed were an arbitrary set, and sorting them by time
-    # afterwards could not bring back the newer ones it had not reached. Two
-    # passes instead: `rg -l` names the files the query occurs in (still in
-    # parallel, and each file is dropped at its first match), they are put in
-    # order of last write, and a single-threaded rg — which keeps the order
-    # it is given — reads the newest of them first. A common word occurs in
-    # thousands of files, and collecting every hit and sorting them cost about
-    # a second for hits nobody would be shown. Each file holding the query has
-    # at least one hit, so the newest `limit` files always hold `limit` hits.
+    # Two passes, because a parallel rg prints files in no order and a common
+    # word is in thousands of them: `rg -l` names the files the query occurs in
+    # (in parallel, each dropped at its first match), and a single-threaded rg,
+    # which keeps the order it is given, reads the last-written of them first.
+    # Each has at least one hit, so the newest `limit` files hold `limit` hits.
     files = _newest_files(query, limit, deadline)
     if not files:
         return []
@@ -251,10 +207,10 @@ def search(query: str, limit: int = 60) -> list[dict]:
     timer = threading.Timer(max(0.0, deadline - time.monotonic()),
                             lambda: (expired.set(), proc.kill()))
 
-    # rg prints each file's records together, begin to end. Its match and
-    # context records carry the line itself, so a hit and the lines around it
-    # come straight from here rather than from reading the file again.
+    # rg prints each file's records together, begin to end; its match and
+    # context records carry the lines themselves.
     hits: list[dict] = []
+    path: Optional[str] = None
     lines: dict[int, str] = {}
     matched: list[int] = []
     with proc:
@@ -284,10 +240,8 @@ def search(query: str, limit: int = 60) -> list[dict]:
                     lines[line_no] = (data.get("lines") or {}).get("text") or ""
                     if kind == "match" and len(matched) < _HITS_PER_FILE:
                         matched.append(line_no)
-                elif kind == "end" and matched:
-                    path = (data.get("path") or {}).get("text")
-                    if path:
-                        hits += _file_hits(Path(path), lines, matched, query)
+                elif kind == "end" and matched and path:
+                    hits += _file_hits(Path(path), lines, matched, query)
         finally:
             timer.cancel()
             proc.kill()

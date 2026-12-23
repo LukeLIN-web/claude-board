@@ -474,8 +474,6 @@ def api_plan(key: str) -> dict:
 
 @app.get("/api/search")
 def api_search(q: str, limit: int = 60) -> dict:
-    if not q.strip():
-        return {"hits": [], "q": q}
     try:
         return {"hits": search.search(q, limit=limit), "q": q}
     except subprocess.TimeoutExpired:

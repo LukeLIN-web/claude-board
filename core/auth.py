@@ -13,10 +13,7 @@ therefore **no local bypass anywhere in this file** — "trust local requests"
 would hand the public internet a skeleton key while looking perfectly sane. The
 person sitting at this machine logs in like everyone else.
 
-`install(app)` is the whole public surface: it registers the login routes and
-wraps the app in the middleware, deriving the exempt set from the routes it just
-registered. Nothing else needs to know which paths are public, and there is no
-hand-maintained list to drift out of sync with them.
+`install(app)` is the whole public surface.
 
 Config (from .env.local, which run.sh sources into the environment):
   FLEET_AUTH_PASSWORD  enables the gate; unset ⇒ gate off (loopback-only use)
@@ -173,7 +170,7 @@ class Gate:
             # Amortized O(n), and only on the failure path — which is already
             # paying FAILURE_DELAY, so it costs nothing anyone can feel.
             self._failures = {k: v for k, v in self._failures.items()
-                              if v and now - v[-1] < FAILURE_WINDOW}
+                              if now - v[-1] < FAILURE_WINDOW}
         self._failures.setdefault(key, []).append(now)
 
     def clear_failures(self, key: str) -> None:
@@ -184,9 +181,9 @@ class Gate:
     def challenge(self, request: Request) -> Response:
         """What an unauthenticated request gets. API callers need a status code
         they can branch on; a browser needs to land somewhere it can type."""
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"error": "authentication required"}, status_code=401)
         path = request.url.path
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "authentication required"}, status_code=401)
         if request.url.query:
             path = f"{path}?{request.url.query}"
         return RedirectResponse(login_url(path), status_code=303)
@@ -237,9 +234,7 @@ class AuthMiddleware:
     the gate by construction.
 
     `exempt` is exact-matched, never prefix-matched: a prefix test would open
-    any future route whose path merely starts with a public one. `install()`
-    derives it from the login routes, so it cannot name a path that no longer
-    exists (or miss one that does).
+    any future route whose path merely starts with a public one.
     """
 
     def __init__(self, app, gate: Gate, exempt=frozenset()) -> None:
@@ -303,8 +298,7 @@ def login_response(next_value: str = "", error: str = "", status: int = 200) -> 
 
 
 def build_router(gate: Gate) -> APIRouter:
-    """The public routes. They live here, next to the middleware that exempts
-    them, so the two cannot disagree about which paths are open."""
+    """The public routes."""
     router = APIRouter()
 
     @router.get("/login", response_class=HTMLResponse)
@@ -354,13 +348,12 @@ def build_router(gate: Gate) -> APIRouter:
 def install(app, gate: Gate | None = None) -> Gate:
     """Register the login routes and put the whole app behind the gate.
 
-    The exempt set is read back off the router rather than written down, so
-    renaming or adding a public route updates the middleware by construction —
-    the alternative is a hand-kept list whose failure modes are a permanent
-    redirect loop (missed rename) or a silently open path (missed removal)."""
+    The exempt set is read back off the router: a list kept by hand fails as a
+    permanent redirect loop (missed rename) or a silently open path (missed
+    removal)."""
     gate = gate if gate is not None else Gate.from_env()
     router = build_router(gate)
     app.include_router(router)
     app.add_middleware(AuthMiddleware, gate=gate,
-                       exempt=frozenset(r.path for r in router.routes))
+                       exempt={r.path for r in router.routes})
     return gate
