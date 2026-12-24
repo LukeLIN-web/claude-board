@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import btwcapture, btwscreen, hmz, tmux
+from . import btwcapture, btwscreen, hmz, patrol, tmux
 from .sessions import _SHELL_COMMS, CLAUDE_HOME, uninterruptible_wrappers
 
 # Upper bound on an injected single-line prompt (after newline collapse).
@@ -273,6 +273,11 @@ _GATES = {
     "bypass warning": "Yes, I accept",
 }
 
+# Claude's first-run setup (theme, login, …), which a host with no Claude login
+# opens on. Every step has this as the pane's first line. Not in _GATES: it has
+# no Yes, only steps for a person to finish in a terminal.
+_SETUP_RE = re.compile(r"\n*Welcome to Claude Code v\d")
+
 # The option the cursor sits on, e.g. "❯ No, exit" (nbsp-padded on some builds).
 _GATE_CURSOR_RE = re.compile(r"^[\s ]*[❯>][\s ]+(\S.*?)\s*$")
 
@@ -348,7 +353,10 @@ def _last_rows(text: str) -> list[str]:
 
 
 def gate_up(text: str) -> str:
-    """Which startup gate a captured pane shows (a _GATES name); "" for none."""
+    """Which startup gate a captured pane shows: a _GATES name or
+    patrol.FIRST_RUN_SETUP; "" for none."""
+    if _SETUP_RE.match(text):
+        return patrol.FIRST_RUN_SETUP
     rows = "\n".join(_last_rows(text))
     if _GATE_NO in rows:
         for gate, yes in _GATES.items():
@@ -488,6 +496,8 @@ def respond_permission(w, choice: str) -> dict:
     if choice in ("approve", "approve_always"):
         cap = tmux.capture_pane(pane)
         gate = gate_up(cap["text"]) if cap.get("ok") else ""
+        if gate == patrol.FIRST_RUN_SETUP:
+            return {"ok": False, "error": patrol.SETUP_REASON}
         if gate:
             r = answer_gate(pane, gate)
             r["choice"] = choice
@@ -739,7 +749,8 @@ def pane_dialog(tty: Optional[str]) -> Optional[dict]:
     text = tmux.capture_tty(tty)
     if text is None:
         return None
-    return {"menu": _menu_markers_present(text), "gate": gate_up(text)}
+    gate = gate_up(text)
+    return {"menu": bool(gate) or _menu_markers_present(text), "gate": gate}
 
 
 def get_pane_menu(w) -> Optional[dict]:
@@ -1208,7 +1219,7 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
 # Its middle line is the only place a session that hasn't answered yet says which
 # model it is on: the transcript names a model on assistant rows and nowhere else,
 # and /clear starts a FRESH transcript.
-_BANNER_HEAD_RE = re.compile(r"Claude Code v\d")
+_BANNER_HEAD_RE = re.compile(r"(?<!Welcome to )Claude Code v\d")  # not _SETUP_RE's
 # Left gutter of the banner: the block glyphs of the logo and the spaces around
 # them. Stripped off both ends, which also trims the pane's right-edge padding.
 _BANNER_GUTTER = "▐▛▜▝▘▗▖▀▄█▁▂▃▅▆▇ \t"

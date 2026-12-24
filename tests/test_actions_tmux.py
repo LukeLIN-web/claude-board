@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest import mock
 
-from core import actions, btwcapture
+from core import actions, btwcapture, patrol
 from tests.helpers import fixture_text
 
 
@@ -1796,6 +1796,10 @@ _QUOTED_TRUST_PROMPT = (
 _GATES = (("trust prompt", _TRUST_PROMPT, _TRUST_PROMPT_ON_YES, "Yes, I trust this folder"),
           ("bypass warning", _BYPASS_WARNING, _BYPASS_WARNING_ON_YES, "Yes, I accept"))
 
+# Claude's first-run setup on a host with no login (2.1.358): the theme step's
+# options carry no numbers, the login step's do.
+_SETUP_STEPS = tuple(fixture_text(f"claude_setup_{step}.txt") for step in ("theme", "login"))
+
 
 class StartupGateTests(unittest.TestCase):
     """Claude's startup gates: recognizing them, and answering them by cursor.
@@ -1812,6 +1816,13 @@ class StartupGateTests(unittest.TestCase):
             with self.subTest(gate):
                 self.assertEqual(actions.gate_up(opened), gate)
                 self.assertEqual(actions.gate_up(on_yes), gate)
+
+    def test_recognizes_the_first_run_setup(self):
+        for step in _SETUP_STEPS:
+            self.assertEqual(actions.gate_up(step), patrol.FIRST_RUN_SETUP)
+            self.assertEqual(actions.banner_model(step), "")
+            # Quoted in a session's output.
+            self.assertEqual(actions.gate_up("\u25cf Bash(claude)\n" + step + _LIVE_TEXT), "")
 
     def test_other_screens_are_not_gates(self):
         self.assertEqual(actions.gate_up(_PICKER_TEXT), "")
@@ -1902,6 +1913,12 @@ class RespondPermissionRoutingTests(unittest.TestCase):
                 self.assertEqual(r["choice"], "approve")
                 self.assertEqual(sent, [("Down",), ("Enter",)])
 
+    def test_first_run_setup_has_nothing_to_approve(self):
+        for step in _SETUP_STEPS:
+            r, sent = self._respond(step)
+            self.assertFalse(r["ok"])
+            self.assertEqual(sent, [])
+
     def test_deny_is_escape_on_a_gate(self):
         for gate, opened, _, _ in _GATES:
             with self.subTest(gate):
@@ -1917,6 +1934,10 @@ class PaneDialogTests(unittest.TestCase):
         for gate, opened, _, _ in _GATES:
             with self.subTest(gate):
                 self.assertEqual(_pane_dialog(opened), {"menu": True, "gate": gate})
+
+    def test_first_run_setup_blocks_at_every_step(self):
+        for step in _SETUP_STEPS:
+            self.assertEqual(_pane_dialog(step), {"menu": True, "gate": patrol.FIRST_RUN_SETUP})
 
     def test_other_picker_is_a_menu_but_not_a_gate(self):
         self.assertEqual(_pane_dialog(_PICKER_TEXT), {"menu": True, "gate": ""})
