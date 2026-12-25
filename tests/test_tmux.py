@@ -714,6 +714,24 @@ class SendTextVerifySubmitTests(unittest.TestCase):
                 enters = [c for c in calls if c[-1] == "Enter"]
                 self.assertEqual(len(enters), 2)  # initial submit + one resend
 
+    def test_a_picker_command_gets_one_enter(self):
+        # A picker slow to draw leaves "/model" on screen; the Enter resent for it
+        # saved the row under the cursor as the user's default model (seen live).
+        calls = []
+        with _patch_run(_recorder(calls)), \
+                mock.patch.object(tmux.time, "sleep"), \
+                mock.patch.object(tmux, "_composer_has_tail", return_value=True):
+            r = tmux.send_text("%5", "/model", marker="❯")
+        self.assertTrue(r["ok"])
+        self.assertEqual(len([c for c in calls if c[-1] == "Enter"]), 1)
+
+    def test_a_picker_command_to_a_hung_cli_is_unconfirmed(self):
+        with _patch_run(_recorder([])), \
+                mock.patch.object(tmux.time, "sleep"), \
+                mock.patch.object(tmux, "_cli_read_all", return_value=False):
+            r = tmux.send_text("%5", "/model", marker="❯")
+        self.assertEqual((r["ok"], r["reason"]), (False, "unconfirmed"))
+
     def test_reports_failure_when_prompt_never_submits(self):
         calls = []
         with _patch_run(_recorder(calls)), \

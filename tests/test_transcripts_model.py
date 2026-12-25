@@ -13,6 +13,23 @@ from core import transcripts
 from tests.helpers import assistant_row, scratch_dir, user_row, write_jsonl
 
 
+class ModelSetTests(unittest.TestCase):
+    def test_the_last_line_claude_itself_printed_after_the_mark(self):
+        said = "<local-command-stdout>Set model to `{}` for this session only</local-command-stdout>"
+        p = write_jsonl([user_row(said.format("Opus 5.6"), "2026-12-25T12:00:00Z")])
+        mark = p.stat().st_size
+        self.assertEqual(transcripts.model_set(p, 0), "Opus 5.6")
+        self.assertEqual(transcripts.model_set(p, mark), "")
+        with p.open("a") as f:
+            f.write(json.dumps(user_row(said.format("Fable 5.2"), "2026-12-25T12:01:00Z")) + "\n")
+            f.write(json.dumps(user_row("why " + said.format("Haiku 5.5"),
+                                        "2026-12-25T12:02:00Z")) + "\n")
+        self.assertEqual(transcripts.model_set(p, mark), "Fable 5.2")
+
+    def test_no_transcript_yet(self):
+        self.assertEqual(transcripts.model_set("/nope/nothing.jsonl", 0), "")
+
+
 class CurrentModelTests(unittest.TestCase):
     def test_is_the_last_assistant_row_not_the_first(self):
         p = write_jsonl([

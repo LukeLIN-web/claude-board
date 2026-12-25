@@ -271,10 +271,14 @@ def test_a_send_grows_a_pane_too_short_for_the_frame(live):
 def test_model_dialog_commits_a_pick(live):
     # Last on purpose: no prompt follows it, so whatever it picks, nothing is
     # sent to a model other than haiku.
-    r = actions.switch_model(sessions.find_window(live.pid), "haiku")
-    assert r.get("ok"), f"switch failed: {r}"
-    assert "haiku" in r["model"].lower()
-    assert actions._model_dialogs_closed(_pane_text(live))
+    for alias in ("haiku", "opus", "fable"):
+        w = sessions.find_window(live.pid)
+        mark = os.path.getsize(w.transcript_path)
+        r = actions.switch_model(w, alias)
+        assert r.get("ok"), f"switch to {alias} failed: {r}"
+        assert alias in r["model"].lower()
+        assert transcripts.model_set(w.transcript_path, mark) == r["model"]
+        assert actions._model_dialogs_closed(_pane_text(live))
 
 
 def test_usage_probe_reads_the_limits(version):
