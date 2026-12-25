@@ -1019,6 +1019,23 @@ def timeline(path: str | Path, limit: int = 50) -> list[dict]:
     return events[-limit:]
 
 
+# What /model prints once a pick commits.
+_MODEL_SET_RE = re.compile(r"<local-command-stdout>Set model to `([^`]+)`")
+
+
+def model_set(path: str | Path, since: int) -> str:
+    """The model Claude last said it switched to past byte `since` of the
+    transcript, "" if it said none there."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(since)
+            said = [m[1] for d in _parse_rows(f)
+                    if (m := _MODEL_SET_RE.match(_content_text(_content(d))))]
+    except OSError:
+        return ""
+    return said[-1] if said else ""
+
+
 def _parse_ts(ts: str) -> float:
     """ISO-8601 timestamp string -> epoch seconds, or 0.0 if unparseable."""
     if not ts:

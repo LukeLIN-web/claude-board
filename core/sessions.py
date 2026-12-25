@@ -410,6 +410,11 @@ class Window:
         return d
 
 
+def transcript_file(slug: str, session_id: str) -> Path:
+    """Where Claude writes the session's transcript; not there before its first line."""
+    return PROJECTS_DIR / slug / f"{session_id}.jsonl"
+
+
 def _filed_window(path: Path, include_dead: bool = False) -> Optional[Window]:
     """The window a session file names; None for a file that can't be read, a
     session the filter hides, or a dead one unless `include_dead`."""
@@ -431,7 +436,7 @@ def _filed_window(path: Path, include_dead: bool = False) -> Optional[Window]:
 
     session_id = data.get("sessionId", "")
     slug = _cwd_to_project_slug(cwd)
-    transcript = PROJECTS_DIR / slug / f"{session_id}.jsonl"
+    transcript = transcript_file(slug, session_id)
 
     # The process's own start, the value list_claude_proc_windows gives the card
     # before this file exists, so it doesn't jump slots when the file appears.
@@ -634,7 +639,7 @@ def list_claude_proc_windows(
         # file of the one it was given: a transcript written since the process
         # started and newer than that file is the live one. A fresh spawn names
         # no file at all.
-        transcript = PROJECTS_DIR / slug / f"{session_id}.jsonl" if session_id else None
+        transcript = transcript_file(slug, session_id) if session_id else None
         found = _discover_proc_transcript(slug, start, claimed_sids)
         if found and (transcript is None or _newer(found, transcript)):
             session_id, transcript = found.stem, found

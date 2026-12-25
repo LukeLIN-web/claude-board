@@ -8,13 +8,13 @@ import types
 import unittest
 from unittest import mock
 
-from core import actions, btwcapture, patrol
-from tests.helpers import fixture_text
+from core import actions, btwcapture, patrol, sessions
+from tests.helpers import fixture_text, user_row, write_jsonl
 
 
 def _fake_window(tty, platform="claude", session_id=None):
     return types.SimpleNamespace(pid=1234, tty=tty, platform=platform,
-                                 session_id=session_id)
+                                 session_id=session_id, project_slug="-tmp-proj")
 
 
 # The card most tests drive: a Claude session on /dev/pts/3 with no session id.
@@ -1217,7 +1217,65 @@ MODEL_DIALOG_SCROLLED = """\
 """
 
 
+# v2.1.358, cursor on the row that folds the older models away: no number, and a
+# footer without either key that commits.
+MODEL_DIALOG_ON_FOLD = """\
+❯ /model
+────────────────────────────────────────────────────────────────────────────────
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+    2.  Opus 5.6 ✔             For complex work and everyday tasks
+    3.  Fable 5.2              For your toughest challenges
+    4.  Sonnet 5.6             Most efficient for simpler tasks
+    5.  Haiku 5.5              Fastest for quick answers
+  ❯ ▸   More models
+
+  ↑/↓ to navigate · enter to expand · esc to cancel
+"""
+# v2.1.353, cursor on a model that version cannot run: "s" does nothing here.
+MODEL_DIALOG_ON_UNSUPPORTED = """\
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.5 · For complex work and everyday tasks
+    2.  Fable 5.2              For your toughest challenges
+    3.  Haiku 5.5 ✔            Fastest for quick answers
+  ❯ 4.  Opus 5.6               Not supported in this version of Claude Code
+    5.  Sonnet 5.6             Not supported in this version of Claude Code
+    ▸   More models
+
+  ↑/↓ to navigate · esc to cancel
+"""
+
+
 class ModelDialogParseTests(unittest.TestCase):
+    def test_a_row_that_cannot_be_committed_is_still_the_open_dialog(self):
+        # Read as closed, it left the session parked on the dialog, switch "ok".
+        for screen in (MODEL_DIALOG_ON_FOLD, MODEL_DIALOG_ON_UNSUPPORTED,
+                       MODEL_DIALOG_ON_UNSUPPORTED.replace("esc to", "Esc to")):  # 2.1.339
+            self.assertFalse(actions._model_dialogs_closed(screen))
+            self.assertEqual(actions._diagnose_blocker(screen),
+                             {"label": "a /model dialog", "warn": False})
+            self.assertFalse(_pane_dialog(screen)["menu"])
+
+    def test_the_dialog_stands_on_the_composer_mid_turn(self):
+        rule = "─" * 80
+        for footer in ("  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+                       "  ↑/↓ to navigate · s to use this session only · enter to save · esc\n  to cancel",
+                       "  ↑/↓ to navigate · enter to expand · esc to cancel"):
+            self.assertFalse(actions._model_dialogs_closed(
+                f"  Select model\n{footer}\n{rule}\n❯ \n{rule}\n  ⏵⏵ bypass permissions on\n"))
+            # A reply that quotes the footer is not the dialog.
+            self.assertTrue(actions._model_dialogs_closed(
+                f"● It reads:\n{footer}\n\n✻ Cooked for 2s\n{rule}\n❯ \n{rule}\n"))
+
+    def test_the_fold_is_a_place_for_the_cursor_not_a_model(self):
+        rows, cursor = actions._model_dialog_rows(MODEL_DIALOG_ON_FOLD)
+        self.assertEqual([n for n, _ in rows], [1, 2, 3, 4, 5])
+        self.assertEqual(cursor, actions._MODEL_FOLD_ROW)
+
     def test_rows_and_cursor(self):
         rows, cursor = actions._model_dialog_rows(MODEL_DIALOG)
         self.assertEqual(
@@ -1279,15 +1337,24 @@ class SwitchModelTests(unittest.TestCase):
     """switch_model drives the dialog by keypress, so the tests assert on the keys
     it sends — Enter would save the pick as the user's default, "s" must not."""
 
+    _LOG = sessions.PROJECTS_DIR / "-tmp-proj" / "sess.jsonl"
+
+    def setUp(self):
+        self._LOG.unlink(missing_ok=True)
+
     @contextlib.contextmanager
     def _model_sent(self, *screens):
         """A pane showing `screens`, where sending "/model" always succeeds."""
-        with _pane(*screens, window=_fake_window("/dev/pts/9"), pane="%1") as p, \
-             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}):
+        with _pane(*screens, window=_fake_window("/dev/pts/9", session_id="sess"),
+                   pane="%1") as p, \
+             mock.patch.object(actions, "_send_prompt_to", return_value={"ok": True}) as sp:
+            p.send_prompt = sp
             yield p
 
     def _drive(self, alias, cursor_start=4, rows=5, names=None, window=None,
-               confirm=False, confirm_cursor=1, confirm_sticks=False):
+               confirm=False, confirm_cursor=1, confirm_sticks=False,
+               redraw=0.0, fold=False, inert=(), commits=None, says="now",
+               reopens=True, asks=False):
         """Fake a dialog whose cursor wraps 1..rows and moves on each Down.
 
         `window` caps how many rows the dialog draws at once, the way Claude does
@@ -1299,13 +1366,27 @@ class SwitchModelTests(unittest.TestCase):
         It carries none of the picker's footer, so a fix that only watches for the
         footer to vanish will call the switch done while the session sits on it.
         Escape backs out of it to the picker, not to the prompt.
+
+        A key acts at once but shows `redraw` seconds later, as on a loaded machine.
+        `fold` ends the list on the "More models" row, where "s" does nothing, as on
+        the `inert` rows.
+        A commit sets the row the cursor is on, or `commits` whatever the cursor
+        says, and Claude prints that row's name to the transcript: `says` "now", or
+        "" while it holds the line back mid-turn. "/model" opens the dialog on the
+        model the session is on, ticked; the second time only if `reopens`. `asks`
+        has the running turn raise a permission prompt right after the commit, and
+        state["denied"] tells whether an Escape hit it.
         """
         names = (names or ["Default", "Opus", "Fable", "Sonnet", "Haiku"])[:rows]
-        state = {"cursor": cursor_start, "screen": "picker", "confirm_cursor": confirm_cursor}
+        stops = rows + fold
+        state = {"cursor": cursor_start, "screen": "closed", "on": cursor_start,
+                 "confirm_cursor": confirm_cursor, "opened": 0, "denied": False}
 
-        def capture(pane, scrollback=0):
+        def render():
             if state["screen"] == "closed":
-                return {"ok": True, "text": "❯ \n"}
+                return "❯ \n"
+            if state["screen"] == "permission":
+                return "  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n"
             if state["screen"] == "confirm":
                 lines = [
                     "  Switch model?",
@@ -1315,7 +1396,7 @@ class SwitchModelTests(unittest.TestCase):
                 for i, name in enumerate(["Yes, switch to Fable 5", "No, go back"], 1):
                     mark = "❯ " if i == state["confirm_cursor"] else "  "
                     lines.append(f"  {mark}{i}. {name}")
-                return {"ok": True, "text": "\n".join(lines) + "\n"}
+                return "\n".join(lines) + "\n"
             span = min(window or rows, rows)
             lo = min(max(1, state["cursor"] - span // 2), rows - span + 1)
             hi = lo + span - 1
@@ -1329,11 +1410,37 @@ class SwitchModelTests(unittest.TestCase):
                     mark = "↓ "
                 else:
                     mark = "  "
-                lines.append(f"  {mark}{i}. {names[i - 1]}   blurb")
+                tick = " ✔" if i == state["on"] and "✔" not in names[i - 1] else ""
+                lines.append(f"  {mark}{i}. {names[i - 1]}{tick}   blurb")
             if span < rows:
                 lines.append(f"     … +{rows - span} models")
-            lines.append("  Enter to set as default · s to use this session only · Esc to cancel")
-            return {"ok": True, "text": "\n".join(lines) + "\n"}
+            on_fold = state["cursor"] > rows
+            if fold:
+                lines.append(f"  {'❯' if on_fold else ' '} ▸   More models")
+            lines.append("  ↑/↓ to navigate · enter to expand · esc to cancel" if on_fold else
+                         "  ↑/↓ to navigate · esc to cancel" if state["cursor"] in inert else
+                         "  Enter to set as default · s to use this session only · Esc to cancel")
+            return "\n".join(lines) + "\n"
+
+        drawn = [(0.0, render())]  # (when it shows, screen)
+
+        def draw():
+            drawn.append((actions.time.time() + redraw, render()))
+
+        def capture(pane, scrollback=0):
+            now = actions.time.time()
+            return {"ok": True, "text": [text for at, text in drawn if at <= now][-1]}
+
+        def commit():
+            state["screen"] = "permission" if asks else "closed"
+            state["on"] = commits or state["cursor"]
+            if says == "now":
+                name = names[state["on"] - 1].removesuffix(" ✔")
+                if name.startswith("Default"):
+                    name = "Opus 5.6 (default)"
+                write_jsonl([user_row(
+                    f"<local-command-stdout>Set model to `{name}` for this session only"
+                    "</local-command-stdout>", "2026-12-25T12:03:46Z")], self._LOG)
 
         sent = []
 
@@ -1345,23 +1452,100 @@ class SwitchModelTests(unittest.TestCase):
                         state["confirm_cursor"] = state["confirm_cursor"] % 2 + 1
                     elif k == "Enter":
                         if state["confirm_cursor"] == 1 and not confirm_sticks:
-                            state["screen"] = "closed"
+                            commit()
                     elif k == "Escape":
                         state["screen"] = "picker"
                 elif state["screen"] == "picker":
                     if k == "Down":
-                        state["cursor"] = state["cursor"] % rows + 1
-                    elif k == "s":
-                        state["screen"] = "confirm" if confirm else "closed"
+                        state["cursor"] = state["cursor"] % stops + 1
+                    elif k == "s" and state["cursor"] <= rows and state["cursor"] not in inert:
+                        if confirm:
+                            state["screen"] = "confirm"
+                        else:
+                            commit()
                     elif k == "Escape":
                         state["screen"] = "closed"
+                draw()
+            return {"ok": True}
+
+        def send_prompt(w, pane, text):
+            state["opened"] += 1
+            if state["screen"] == "permission":  # what a send does to any overlay
+                state["denied"], state["screen"] = True, "closed"
+            if state["opened"] == 1 or reopens:
+                state["screen"], state["cursor"] = "picker", state["on"]
+                draw()
             return {"ok": True}
 
         with self._model_sent() as p:
             p.capture_pane.side_effect = capture
             p.send_keys.side_effect = send_keys
+            p.send_prompt.side_effect = send_prompt
             r = actions.switch_model(p.card, alias)
         return r, sent, state
+
+    def test_a_cursor_drawn_late_still_commits_the_row_asked_for(self):
+        # Seen live on 2026-12-25: a screen one Down behind read as "on Opus", and
+        # "s" landed on the row under it. The session ran Fable, the switch "ok".
+        for start in range(1, 6):
+            for redraw in (0.15, 0.3, 1.0):
+                with self.subTest(start=start, redraw=redraw):
+                    r, _, state = self._drive("opus", cursor_start=start, redraw=redraw)
+                    self.assertEqual((state["on"], state["screen"]), (2, "closed"), r)
+                    self.assertTrue(r["ok"], r)
+
+    def test_the_answer_is_the_model_claude_names(self):
+        r, _, state = self._drive("opus", commits=3)
+        self.assertFalse(r["ok"], r)
+        self.assertIn("Fable", r["error"])
+        self.assertEqual(state["screen"], "closed")
+
+    def test_mid_turn_the_tick_answers(self):
+        # Claude prints "Set model to …" only when the turn ends.
+        r, sent, state = self._drive("opus", says="", redraw=0.3)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["model"], "Opus")
+        # A second Escape would land on the composer and interrupt the turn.
+        self.assertEqual(sent.count("Escape"), 1)
+        self.assertEqual(state["screen"], "closed")
+        r, _, _ = self._drive("opus", says="", commits=3)
+        self.assertFalse(r["ok"], r)
+        self.assertIn("Fable", r["error"])
+
+    def test_no_word_from_claude_is_not_a_switch(self):
+        r, _, _ = self._drive("opus", says="", reopens=False)
+        self.assertFalse(r["ok"], r)
+        self.assertIn("did not say", r["error"])
+
+    def test_a_line_from_an_earlier_switch_is_not_this_ones(self):
+        write_jsonl([user_row("<local-command-stdout>Set model to `Opus` for this session "
+                              "only</local-command-stdout>", "2026-12-25T12:00:00Z")], self._LOG)
+        r, _, _ = self._drive("opus", says="", commits=3)
+        self.assertFalse(r["ok"], r)
+
+    def test_the_survey_goes_past_the_fold(self):
+        # From Haiku, Down reaches the fold before the rows a short pane hides.
+        r, _, state = self._drive("fable", cursor_start=5, window=2, fold=True)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(state["on"], 3)
+
+    def test_a_row_that_does_not_commit_is_a_failure(self):
+        r, _, state = self._drive("opus", inert=(2,))
+        self.assertFalse(r["ok"], r)
+        self.assertEqual((state["on"], state["screen"]), (4, "closed"))
+
+    def test_the_default_row_goes_by_the_model_it_stands_for(self):
+        r, _, state = self._drive("default")
+        self.assertEqual(r, {"ok": True, "model": "Default"})
+        self.assertEqual(state["opened"], 1)  # the line was enough
+        r, _, _ = self._drive("default", commits=2)
+        self.assertFalse(r["ok"], r)
+
+    def test_checking_the_switch_does_not_answer_a_permission_prompt(self):
+        r, sent, state = self._drive("opus", says="", asks=True)
+        self.assertFalse(r["ok"], r)
+        self.assertFalse(state["denied"])
+        self.assertNotIn("Escape", sent)
 
     def test_commits_with_s_not_enter(self):
         r, sent, _ = self._drive("fable")
