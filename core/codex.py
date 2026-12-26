@@ -828,12 +828,15 @@ def codex_window_dicts() -> list[dict]:
         model, effort = activity.get("model", ""), activity.get("effort", "")
         tail = list(_records(tp, _CARD_TAIL, since)) if tp else []
         current_task = _last_assistant_text(tail)
+        # What the card may be asking, and its read receipt: nothing to read while busy.
+        events = (codex_timeline(tp, limit=2000, since_ms=since)
+                  if tp and w.status != "busy" else [])
         d.update({
             "permission_msg": None,
             "first_input": (_extract_first_user_input(tp, since) if tp else "")[:100],
             "current_task": current_task or None,
             "last_error": _last_turn_error(tail),
-            **patrol.classify_idle(w.status, d.get("idle_seconds", 0), current_task),
+            **patrol.classify_idle(w.status, d.get("idle_seconds", 0), current_task, events),
             "skills_used": activity.get("skills_used", []),
             "memory_ops": activity.get("memory_ops", []),
             "background_tasks": [],
@@ -849,8 +852,6 @@ def codex_window_dicts() -> list[dict]:
             "model_source": "transcript" if model else "",
             "model_options": model_options(CODEX_HOME / "models_cache.json"),
         })
-        d["reply_cursor"] = (transcripts.reply_cursor(sentlog.label(
-            w.session_id, codex_timeline(tp, limit=2000, since_ms=since)))
-                             if tp and d["triage"] in ("completed", "closeable") else "")
+        d["reply_cursor"] = transcripts.reply_cursor(sentlog.label(w.session_id, events))
         out.append(d)
     return out
