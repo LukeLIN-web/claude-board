@@ -1,6 +1,7 @@
 """Side-effectful actions: focus, fork, close, spawn, send-prompt."""
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import signal
@@ -11,8 +12,9 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from . import btwcapture, btwscreen, hmz, patrol, tmux
-from .sessions import _SHELL_COMMS, CLAUDE_HOME, uninterruptible_wrappers
+from . import btwcapture, btwscreen, hmz, patrol, tmux, transcripts
+from .sessions import (_SHELL_COMMS, CLAUDE_HOME, transcript_file,
+                       uninterruptible_wrappers)
 
 # Upper bound on an injected single-line prompt (after newline collapse).
 _MAX_PROMPT_CHARS = 8000
@@ -131,6 +133,7 @@ _RESUME_POLL = 0.4
 # swallowed its Down/Enter and the session later exited on its own).
 _DIALOG_ARM_SETTLE = 0.6
 _KEY_SETTLE = 0.12   # between cursor keypresses, so the TUI keeps up
+_CURSOR_POLL = 0.05  # between captures while waiting for a cursor key to be drawn
 _DIALOG_POLL = 0.2   # between captures while waiting for a dialog to open / close
 
 
@@ -600,7 +603,7 @@ def _menu_region(text: str) -> str:
             if end is not None:
                 text = "\n".join(lines[end + 1:])
                 break
-    return "" if any(_MODEL_DIALOG_FOOTER in ln for ln in _last_rows(text)) else text
+    return "" if any(map(_MODEL_DIALOG_FOOTER_RE.search, _last_rows(text))) else text
 
 
 def parse_pane_menu(text: str) -> Optional[dict]:
@@ -1022,7 +1025,7 @@ def _diagnose_blocker(text: str) -> Optional[dict]:
     shadow the /model dialog."""
     if _rewind_panel_open(text):
         return {"label": "a Rewind panel", "warn": False}
-    if _MODEL_DIALOG_FOOTER in text:
+    if _MODEL_DIALOG_FOOTER_RE.search(text):
         return {"label": "a /model dialog", "warn": False}
     if btwscreen.overlay_open(text):
         return {"label": "a /btw aside", "warn": False}
@@ -1279,7 +1282,14 @@ def pane_model(tty: Optional[str]) -> str:
 # Claude's /model dialog, known by its footer, which spells out the two ways to
 # commit a pick: Enter also saves the model as the default for NEW sessions, while
 # "s" scopes it to the running session. The board only ever wants the latter.
-_MODEL_DIALOG_FOOTER = "s to use this session only"
+# Neither key commits on the row that folds the older models away ("▸ More models",
+# 2.1.339) nor on a model this Claude Code is too old for, and the footer drops both.
+# Under the footer, wrapped or not, comes nothing, or mid-turn the composer's rule;
+# under a reply that quotes it comes more text.
+_MODEL_DIALOG_FOOTER_RE = re.compile(
+    r"(?:s to use this session only"
+    r"|^\s*↑/↓ to navigate · (?:enter to (?:expand|collapse) · )?esc to cancel)"
+    r"(?:[\s·]|enter|esc|to|save|cancel)*(?:─|\Z)", re.M | re.I)
 
 # A dialog row, e.g. "    2. Opus  Opus 4.8 …" or "  ❯ 3. Fable  Fable 5 …".
 # Group "cur" is the ❯ cursor (present on exactly one row). When the list is
@@ -1287,6 +1297,10 @@ _MODEL_DIALOG_FOOTER = "s to use this session only"
 _MODEL_ROW_RE = re.compile(
     r"^[\s ]*(?:(?P<cur>❯)|[↑↓])?[\s ]*(?P<n>\d+)\.[\s ]+(?P<rest>\S.*)"
 )
+
+# The cursor on that folding row, which has no number: it reads as row -1.
+_MODEL_FOLD_CURSOR_RE = re.compile(r"^[\s\xa0]*❯[\s\xa0]*[▸▾]", re.M)
+_MODEL_FOLD_ROW = -1
 
 # A run of spaces separates a row's name from its blurb: "Opus (1M context)
 # Opus 5 with 1M context · …". Keeping the whole name rather than its first word
@@ -1301,6 +1315,7 @@ _MODEL_NAME_GAP_RE = re.compile(r"[\s ]{2,}")
 _MODEL_CONFIRM_YES_RE = re.compile(r"^[^\d\n]*(?P<n>\d+)\.[\s ]+Yes, switch to\b", re.M)
 
 _MODEL_DIALOG_WAIT = 8.0   # seconds to wait for the dialog to open / close
+_MODEL_SET_WAIT = 2.0      # seconds to wait for Claude to print what it switched to
 _MODEL_ESCAPES = 3         # enough to back out of confirm -> picker -> prompt
 _MODEL_WALK_MAX = 24       # hard stop for the survey lap; the list is far shorter
 
@@ -1313,7 +1328,7 @@ def _picker_rows(text: str, row_re: re.Pattern, tag_re: re.Pattern
                  ) -> tuple[list[tuple[int, str]], int, int]:
     """Rows of a numbered picker (Claude's /model dialog, Codex's pickers):
     [(row number, name)], the highlighted row — the one whose `row_re` match
-    carries the "cur" group — and the row tagged "(current)", 0 for either when
+    carries the "cur" group — and the row tagged "(current)" or ✔, 0 for either when
     absent. A name is the row's text up to the gap before its blurb, minus what
     `tag_re` matches: tags mark the row, not the model."""
     rows: list[tuple[int, str]] = []
@@ -1324,7 +1339,7 @@ def _picker_rows(text: str, row_re: re.Pattern, tag_re: re.Pattern
             continue
         n = int(m.group("n"))
         head = _MODEL_NAME_GAP_RE.split(m.group("rest"))[0]
-        if "(current)" in head:
+        if "(current)" in head or _MODEL_TICK_RE.search(head):
             current = n
         rows.append((n, tag_re.sub("", head).strip()))
         if m.group("cur"):
@@ -1335,9 +1350,9 @@ def _picker_rows(text: str, row_re: re.Pattern, tag_re: re.Pattern
 def _model_dialog_rows(text: str) -> tuple[list[tuple[int, str]], int]:
     """Parse the /model dialog: [(row number, model name)] for the rows on screen —
     rarely the whole list, see _survey_model_rows — plus the number of the
-    highlighted row (0 if no row carries the cursor)."""
+    highlighted row (0 if no row carries the cursor, _MODEL_FOLD_ROW on that one)."""
     rows, cursor, _ = _picker_rows(text, _MODEL_ROW_RE, _MODEL_TICK_RE)
-    return rows, cursor
+    return rows, _MODEL_FOLD_ROW if _MODEL_FOLD_CURSOR_RE.search(text) else cursor
 
 
 def _model_confirm_yes_row(text: str) -> int:
@@ -1348,28 +1363,52 @@ def _model_confirm_yes_row(text: str) -> int:
 
 def _model_dialogs_closed(text: str) -> bool:
     """True when neither the /model picker nor its confirm dialog is on the pane."""
-    return _MODEL_DIALOG_FOOTER not in text and not _model_confirm_yes_row(text)
+    return not _MODEL_DIALOG_FOOTER_RE.search(text) and not _model_confirm_yes_row(text)
 
 
 def _escape_model_dialogs(pane: str) -> None:
-    """Leave the session at a prompt, not parked on a modal — from either dialog."""
-    _escape_until(pane, _model_dialogs_closed, _MODEL_ESCAPES, _KEY_SETTLE)
+    """Leave the session at a prompt, not parked on a modal — from either dialog.
+    The next Escape waits until the dialog the last one was for is gone: one too
+    many lands on the composer, where it interrupts a running turn."""
+    text = tmux.capture_pane(pane).get("text", "")
+    for _ in range(_MODEL_ESCAPES):
+        if text is None or _model_dialogs_closed(text):
+            return
+        confirm = _model_confirm_yes_row(text)
+        tmux.send_keys(pane, "Escape")
+        text = _wait_pane(pane, lambda t: bool(t) and (
+            _model_dialogs_closed(t) or _model_confirm_yes_row(t) != confirm),
+            _MODEL_DIALOG_WAIT, _CURSOR_POLL)
+
+
+def _walk_cursor(pane: str, read_cursor):
+    """Step a picker's cursor down its list: yield each screen that shows it on a
+    new row, and that row. The next Down goes out only once the last one is drawn —
+    a loaded machine redraws later than any fixed pause, and a key sent on a stale
+    screen lands one row past the row read — so a caller that stops here has no key
+    still on its way. Ends when the cursor stops moving."""
+    cursor = 0
+    while True:
+        text = _wait_pane(pane, lambda t: read_cursor(t) not in (0, cursor),
+                          _MODEL_DIALOG_WAIT, _CURSOR_POLL)
+        if text is None:
+            return
+        cursor = read_cursor(text)
+        yield text, cursor
+        tmux.send_keys(pane, "Down")
 
 
 def _step_cursor_onto(pane: str, target: int, rows: int, read_cursor) -> bool:
-    """Press Down until the dialog's cursor sits on row `target`. The list wraps,
-    so Down alone reaches every row; re-reading the cursor after each press doubles
-    as the check that we're about to commit the right one."""
-    for _ in range(rows + 1):
-        if read_cursor(tmux.capture_pane(pane).get("text", "")) == target:
-            return True
-        tmux.send_keys(pane, "Down")
-        time.sleep(_KEY_SETTLE)
-    return False
+    """Press Down until the dialog's cursor is seen on row `target`. The list wraps,
+    so Down alone reaches every row: the `rows` numbered ones and, in the /model
+    dialog, the folding one."""
+    walk = _walk_cursor(pane, read_cursor)
+    return any(cursor == target for _, cursor in itertools.islice(walk, rows + 1))
 
 
 def _survey_model_rows(pane: str) -> dict[int, str]:
-    """Walk the picker's cursor once around the list and return {row number: name}.
+    """Walk the picker's cursor once around the list and return {row number: name},
+    or {} if it never came back around.
 
     The list is a scrolling window: in an 80x24 pane with a transcript above the
     dialog, Claude renders two or three rows and folds the rest behind "… +N
@@ -1378,17 +1417,14 @@ def _survey_model_rows(pane: str) -> dict[int, str]:
     """
     seen: dict[int, str] = {}
     start = 0
-    for _ in range(_MODEL_WALK_MAX):
-        rows, cursor = _model_dialog_rows(tmux.capture_pane(pane).get("text", ""))
-        for n, name in rows:
+    walk = _walk_cursor(pane, lambda t: _model_dialog_rows(t)[1])
+    for text, cursor in itertools.islice(walk, _MODEL_WALK_MAX):
+        if cursor == start:
+            return seen
+        start = start or cursor
+        for n, name in _model_dialog_rows(text)[0]:
             seen.setdefault(n, name)
-        if not cursor or cursor == start:
-            break
-        if not start:
-            start = cursor
-        tmux.send_keys(pane, "Down")
-        time.sleep(_KEY_SETTLE)
-    return seen
+    return {}
 
 
 # What the dialog appends to a family's name for its wide-window row: "Opus" and
@@ -1637,6 +1673,40 @@ def _switch_codex_model(w, model: str, effort: str) -> dict:
     return {"ok": False, "error": "the Codex /model picker did not close after confirming"}
 
 
+def _ticked_model(w, pane: str) -> str:
+    """The row /model ticks as the one the session is on, "" if it can't be read —
+    not while the turn asks for a permission: a send would Esc that prompt away."""
+    _escape_model_dialogs(pane)
+    if (_diagnose_blocker(tmux.capture_pane(pane).get("text", ""))
+            or not _send_prompt_to(w, pane, "/model").get("ok")):
+        return ""
+    text = _wait_pane(pane, _MODEL_DIALOG_FOOTER_RE.search,
+                      _MODEL_DIALOG_WAIT, _DIALOG_POLL) or ""
+    _escape_model_dialogs(pane)
+    rows, _, current = _picker_rows(text, _MODEL_ROW_RE, _MODEL_TICK_RE)
+    return dict(rows).get(current, "")
+
+
+def _model_switched(w, pane: str, picked: str, log: Path, mark: int) -> dict:
+    """What came of committing the row `picked`, by Claude's own account: the "Set
+    model to …" it writes to its transcript `log` past byte `mark`. In the middle of
+    a turn it holds that line back until the turn ends, so without a line that names
+    `picked` the dialog is opened once more for its tick."""
+    deadline = time.time() + _MODEL_SET_WAIT
+    while not (said := transcripts.model_set(log, mark)) and time.time() < deadline:
+        time.sleep(_DIALOG_POLL)
+    # The Default row goes by the model it stands for: "Opus 5.6 (default)".
+    if said.endswith(" (default)") if picked.startswith("Default") else said == picked:
+        return {"ok": True, "model": picked}
+    on = _ticked_model(w, pane) or said
+    if on == picked:
+        return {"ok": True, "model": picked}
+    if not on:
+        return {"ok": False, "error": f"picked {picked} in the /model dialog, but Claude "
+                                      "did not say which model it switched to"}
+    return {"ok": False, "error": f"asked for {picked}, but the session is on {on}"}
+
+
 def switch_model(w, alias: str, effort: str = "") -> dict:
     """Switch window `w`'s session to model `alias` (e.g. "opus") for THIS SESSION ONLY.
 
@@ -1644,9 +1714,10 @@ def switch_model(w, alias: str, effort: str = "") -> dict:
     name, `effort` a reasoning level, either optional).
 
     Drives Claude's /model dialog: `/model <alias>` works too, but rewrites the
-    user's default model for new sessions. Only a pane clear of BOTH the dialog and
-    its mid-conversation confirm counts as a switch; anything else escapes out and
-    reports failure, because a session left on an open modal answers nothing.
+    user's default model for new sessions. A switch counts once the pane is clear of
+    BOTH the dialog and its mid-conversation confirm and Claude names the model that
+    was picked (_model_switched); a dialog that stays up is escaped out of, because a
+    session left on an open modal answers nothing.
 
     Success carries the dialog's name for the row that was committed ("Opus (1M
     context)"), not the alias that reached it.
@@ -1660,11 +1731,14 @@ def switch_model(w, alias: str, effort: str = "") -> dict:
     if err:
         return err
 
+    # The file is not there until the session's first line, /model included.
+    log = transcript_file(w.project_slug, w.session_id)
+    mark = log.stat().st_size if log.exists() else 0
     r = _send_prompt_to(w, pane, "/model")
     if not r.get("ok"):
         return r
 
-    if _wait_pane(pane, lambda t: _MODEL_DIALOG_FOOTER in t,
+    if _wait_pane(pane, _MODEL_DIALOG_FOOTER_RE.search,
                   _MODEL_DIALOG_WAIT, _DIALOG_POLL) is None:
         # A dialog that paints just after the wait gave up is ours, and nobody
         # else will close it.
@@ -1672,10 +1746,13 @@ def switch_model(w, alias: str, effort: str = "") -> dict:
         return {"ok": False, "error": "the /model dialog never opened"}
 
     rows = _survey_model_rows(pane)
+    if not rows:
+        _escape_model_dialogs(pane)
+        return {"ok": False, "error": "the /model dialog's cursor did not follow the Down key"}
     target = _pick_model_row(rows, alias)
     if not target:
         _escape_model_dialogs(pane)
-        offered = ", ".join(rows[n] for n in sorted(rows)) or "none"
+        offered = ", ".join(rows[n] for n in sorted(rows))
         return {"ok": False, "error": f"'{alias}' is not in the /model dialog (offered: {offered})"}
     # An alias can stand for either of a family's two rows, and the transcript
     # records the same model id at both widths: the row's own name is the only
@@ -1697,16 +1774,14 @@ def switch_model(w, alias: str, effort: str = "") -> dict:
         return {"ok": False, "error": "the /model dialog did not close after pressing s"}
 
     yes_row = _model_confirm_yes_row(text)
-    if not yes_row:
-        return {"ok": True, "model": picked}
-
-    # It opens on "Yes" — but commit the row we can see the cursor on.
-    if not _step_cursor_onto(pane, yes_row, 2, lambda t: _model_dialog_rows(t)[1]):
-        _escape_model_dialogs(pane)
-        return {"ok": False, "error": f"could not confirm the switch to {alias}"}
-
-    tmux.send_keys(pane, "Enter")
-    if _wait_pane(pane, _model_dialogs_closed, _MODEL_DIALOG_WAIT, _DIALOG_POLL) is not None:
-        return {"ok": True, "model": picked}
-    _escape_model_dialogs(pane)
-    return {"ok": False, "error": f"the confirm dialog did not close after confirming {alias}"}
+    if yes_row:
+        # It opens on "Yes" — but commit the row we can see the cursor on.
+        if not _step_cursor_onto(pane, yes_row, 2, lambda t: _model_dialog_rows(t)[1]):
+            _escape_model_dialogs(pane)
+            return {"ok": False, "error": f"could not confirm the switch to {alias}"}
+        tmux.send_keys(pane, "Enter")
+        if _wait_pane(pane, _model_dialogs_closed, _MODEL_DIALOG_WAIT, _DIALOG_POLL) is None:
+            _escape_model_dialogs(pane)
+            return {"ok": False,
+                    "error": f"the confirm dialog did not close after confirming {alias}"}
+    return _model_switched(w, pane, picked, log, mark)
