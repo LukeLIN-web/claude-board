@@ -567,6 +567,11 @@ _CODEX_ENTER_SETTLE_MAX = 3.0
 _SUBMIT_VERIFY_RETRIES = 3
 _SUBMIT_VERIFY_WAIT = 0.4
 
+# A command that opens a picker gets one Enter: a second one, sent because the
+# picker was slow to draw, commits the row under its cursor — in Claude's /model, as
+# the default for every new session.
+_PICKER_COMMANDS = ("/model",)
+
 # What a send reports when the CLI stopped reading after the submit Enter: the
 # Enter waits in the pty, so the prompt goes through whenever the CLI wakes.
 _UNCONFIRMED_ERROR = ("Enter sent, but the CLI has stopped reading its input — the "
@@ -987,7 +992,8 @@ def send_text(
     After Enter, the composer is checked to have emptied, and Enter resent a few
     times while the prompt still sits there: the settle can be too short, and
     Claude's slash popup can consume the Enter even after it. A CLI that stops
-    reading ends the send as "unconfirmed", with nothing more queued.
+    reading ends the send as "unconfirmed", with nothing more queued. A command in
+    _PICKER_COMMANDS gets no second Enter: its caller sees the picker open, or not.
     """
     if verify_landed:
         if not _send_until_landed(pane, text, marker):
@@ -1012,6 +1018,8 @@ def send_text(
         if not _cli_read_all(pane):
             _send_debug(f"submit pane={pane} CLI is not reading after {resends + 1} Enter(s)")
             return {"ok": False, "error": _UNCONFIRMED_ERROR, "reason": "unconfirmed"}
+        if text in _PICKER_COMMANDS:
+            return enter
         time.sleep(_SUBMIT_VERIFY_WAIT)
         if not _composer_has_tail(pane, text, marker):
             return {"ok": True}
