@@ -101,3 +101,52 @@ def test_explicit_decision_remains_a_request_even_after_it_is_read():
     assert result["awaiting_reply"] is True
     assert patrol.classify_idle("idle", 10, "【等 user 定】继续吗？")["awaiting_reply"] is True
     assert not patrol.classify_idle("busy", 10, "【等 user 定】继续吗？").get("awaiting_reply")
+
+
+def _said(text):
+    row = assistant_row(text)
+    row["message"]["stop_reason"] = "end_turn"
+    return row
+
+
+@pytest.mark.parametrize("trigger", [
+    user_row("todo dispatch（做完：#12 dataset report）"),
+    user_row("todo dispatch"),
+    user_row("todo lead"),
+    user_row("todo dispatch", isMeta=True, promptSource="system"),
+    user_row("<task-notification><status>completed</status></task-notification>"),
+])
+def test_an_automatic_round_does_not_retire_an_open_question(trigger):
+    rows = [user_row("Start dispatching"), _said("【等 user 定】1. 要不要合并？"), trigger, _said("无变化")]
+    path = write_jsonl(rows)
+    card = patrol.classify({"status": "idle", "idle_seconds": 8000, "transcript_path": str(path)})
+    assert card["awaiting_reply"] and "1. 要不要合并？" in card["triage_reason"]
+    # Read once is read: later rounds keep the receipt of the reply that asked.
+    asked = transcripts.reply_cursor(transcripts.timeline(write_jsonl(rows[:2])))
+    assert asked and transcripts.reply_cursor(transcripts.timeline(path)) == asked
+
+
+@pytest.mark.parametrize("answer", ["1a", "我是 fleet-lead，主派单员。user 说 1a", "todo dispatch 先停一下"])
+def test_anything_else_typed_retires_an_open_question(answer):
+    path = write_jsonl([user_row("Start dispatching"), _said("【等 user 定】1. 要不要合并？"),
+                        user_row(answer), _said("照办了")])
+    card = patrol.classify({"status": "idle", "idle_seconds": 10, "transcript_path": str(path)})
+    assert not card.get("awaiting_reply")
+    assert transcripts.open_question(transcripts.timeline(path)) is None
+
+
+def test_a_codex_card_keeps_its_question_through_the_rounds_its_timer_types():
+    def user(text, ts):
+        return {"type": "event_msg", "timestamp": ts, "payload": {"type": "user_message", "message": text}}
+
+    def said(text, ts):
+        return {"type": "response_item", "timestamp": ts, "payload": {
+            "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}
+    path = write_jsonl([user("Start", "2026-12-15T12:00:00Z"), said("【等 user 定】合并吗？", "2026-12-15T12:00:01Z"),
+                        user("todo dispatch", "2026-12-15T12:30:00Z"), said("无变化", "2026-12-15T12:30:01Z")])
+    w = make_window(platform="codex", session_id="codex-sid", transcript_path=str(path), status="idle")
+    with mock.patch.object(codex, "list_codex_windows", return_value=[w]), \
+         mock.patch.object(codex, "cleared_at_ms", return_value=0), \
+         mock.patch.object(codex, "session_goal", return_value=None):
+        card = codex.codex_window_dicts()[0]
+    assert card["awaiting_reply"] and "合并吗？" in card["triage_reason"] and card["reply_cursor"]

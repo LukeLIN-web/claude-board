@@ -161,6 +161,51 @@ def asked_in(text: str) -> str:
     return ""
 
 
+# The line a dispatcher's timer and its wake script type into its own card: `todo dispatch`,
+# `todo dispatch（what got done）` or `todo lead`. It calls for a round and answers nothing.
+_ROUND_RE = re.compile(r"todo (?:dispatch|lead)(?:（.*）)?", re.DOTALL)
+
+
+def _is_automatic(ev: dict) -> bool:
+    """True when a user-turn event starts a turn without a word from anyone: the
+    harness (a /loop firing, a background task reporting back) or a dispatcher's round."""
+    extra = ev.get("extra") or {}
+    if extra.get("meta"):
+        return extra.get("prompt_source") == "system"
+    return bool(_ROUND_RE.fullmatch((ev.get("text") or "").strip()))
+
+
+def open_question(events: list[dict]) -> Optional[dict]:
+    """The latest reply that asks the user (ASK_MARK) if nothing has been typed since,
+    else None. Automatic turns answer nothing, so the question outlives their replies."""
+    for ev in reversed(events):
+        text = (ev.get("text") or "").strip()
+        if ev.get("kind") == "assistant_text" and asked_in(text):
+            return ev
+        if ev.get("kind") == "user_text" and text:
+            extra = ev.get("extra") or {}
+            if not (extra.get("pending") or extra.get("meta") or _is_automatic(ev)):
+                return None
+    return None
+
+
+def _answer_to_user(events: list[dict]) -> Optional[dict]:
+    """The latest reply if a person typed the prompt it answers, else None."""
+    reply = None
+    for ev in reversed(events):
+        text = (ev.get("text") or "").strip()
+        if ev.get("kind") == "assistant_text" and text and reply is None:
+            reply = ev
+        if ev.get("kind") == "user_text" and text:
+            extra = ev.get("extra") or {}
+            if _is_automatic(ev) and reply is not None:
+                return None
+            if extra.get("pending") or extra.get("meta") or _is_automatic(ev):
+                continue
+            return reply if extra.get("by", "") in ("", "web") else None
+    return None
+
+
 def reply_cursor(events: list[dict]) -> str:
     """Identity of the latest reply that answers or explicitly asks the user.
 
@@ -168,26 +213,9 @@ def reply_cursor(events: list[dict]) -> str:
     context is not a new prompt; system-triggered turns are. A new typed prompt
     retires the previous reply. Cards and timelines use the same rule.
     """
-    reply = None
-    for ev in reversed(events):
-        text = (ev.get("text") or "").strip()
-        if ev.get("kind") == "assistant_text" and text and reply is None:
-            reply = ev
-            if asked_in(text):
-                break
-        if ev.get("kind") == "user_text" and text:
-            extra = ev.get("extra") or {}
-            if extra.get("pending"):
-                continue
-            if extra.get("meta"):
-                if reply is not None and extra.get("prompt_source") == "system":
-                    return ""
-                continue
-            if reply is None or extra.get("by", "") not in ("", "web"):
-                return ""
-            break
-    else:
-        return ""  # No user prompt or explicit question in the loaded events.
+    reply = open_question(events) or _answer_to_user(events)
+    if reply is None:
+        return ""
     payload = json.dumps([reply.get("ts", ""), reply["text"].strip()], ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 

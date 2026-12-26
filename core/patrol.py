@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .transcripts import _blocks, _content, asked_in, memo_by_file, reversed_rows
+from .transcripts import _blocks, _content, asked_in, memo_by_file, open_question, reversed_rows, timeline
 
 IDLE_THRESHOLD = 300     # 5 min
 CLOSEABLE_THRESHOLD = 3600  # 1 hour
@@ -47,8 +47,8 @@ def _asking(asked: str) -> dict:
 
 @memo_by_file
 def _last_assistant_info(transcript_path: str) -> Optional[dict]:
-    """stop_reason, the last tool called, the last thing said and any question
-    marked in it, off the last assistant turn; None without a transcript.
+    """stop_reason, the last tool called and the last thing said, off the last
+    assistant turn; None without a transcript.
 
     Whether background work is in flight is not decided here: neither a
     `queue-operation` row (a `remove` says the queue drained) nor the words of
@@ -63,7 +63,6 @@ def _last_assistant_info(transcript_path: str) -> Optional[dict]:
         "stop_reason": (last.get("message") or {}).get("stop_reason", ""),
         "last_text": said[:200],
         "last_tool": blocks[-1].get("name", "") if blocks and blocks[-1].get("type") == "tool_use" else "",
-        "asked": asked_in(said),
     }
 
 
@@ -113,10 +112,11 @@ def classify(window_dict: dict) -> dict:
 
     stop = info["stop_reason"]
 
-    if stop == "end_turn" and info["asked"]:
-        return _asking(info["asked"])
-
     if stop == "end_turn":
+        # Not only the last reply: a question asked rounds ago is still open. The same
+        # memoized read as the card's reply_cursor (app._claude_card).
+        if question := open_question(timeline(transcript, limit=2000)):
+            return _asking(asked_in(question["text"]))
         summary = info["last_text"].split("\n")[0][:80]
         if idle >= CLOSEABLE_THRESHOLD:
             return _triage("closeable", f"已完成，空闲 {IDLE}。{summary}")
@@ -134,13 +134,15 @@ def classify(window_dict: dict) -> dict:
     return _triage("completed" if idle >= IDLE_THRESHOLD else "working", f"空闲 {IDLE}")
 
 
-def classify_idle(status: str, idle: int, task: str) -> dict:
+def classify_idle(status: str, idle: int, task: str, events: list[dict] = ()) -> dict:
     """Triage for a card with no Claude transcript to read (Codex, hmz): busy is
     working, otherwise the idle time decides, with `task` — what the session is
-    on — after the reason. Returns the card's triage fields, as classify does."""
+    on — after the reason. A question still open in `events`, or in `task`, comes
+    first. Returns the card's triage fields, as classify does."""
     if status == "busy":
         return _triage("working", "正在工作")
-    if asked := asked_in(task):
+    question = open_question(events)
+    if asked := asked_in(question["text"] if question else task):
         return _asking(asked)
     tail = f"。{task}" if task else ""
     if idle >= CLOSEABLE_THRESHOLD:
