@@ -704,7 +704,7 @@
         <span x-show="timelineData.context"
               class="text-xs px-1.5 rounded-full shrink-0 font-medium tabular-nums"
               :class="contextClass(timelineData.context)"
-              title="上下文：最近一次请求送进模型的 token（含缓存）/ 上下文窗口"
+              title="上下文：最近一次请求送进模型的 token（含缓存）/ 自动压缩窗口；已经超过它的会话按模型自己的窗口算"
               x-text="contextLabel(timelineData.context)"></span>
         <div class="flex items-center border border-gray-200 rounded overflow-hidden" title="正文字体大小（user / assistant）">
           <button @click="setAssistantFont(-1)"

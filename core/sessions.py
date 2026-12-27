@@ -23,14 +23,34 @@ PROJECTS_DIR = CLAUDE_HOME / "projects"
 PROBE_CWD = Path(__file__).resolve().parents[1] / ".usage-probe"
 
 
-def claude_context_window() -> Optional[int]:
-    """The context window Claude Code compacts against when this host's settings
-    name one (`autoCompactWindow`). The model's own window is on no file."""
+# What auto-compact's "auto" window, the default, comes to: "near 400K on most
+# current 1M models" (Claude Code's changelog).
+_AUTO_COMPACT_WINDOW = 400_000
+
+
+def _read_json(path: Path) -> dict:
     try:
-        w = json.loads((CLAUDE_HOME / "settings.json").read_text()).get("autoCompactWindow")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return w if isinstance(w, int) and w > 0 else None
+        d = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def claude_context_window(model: str, used: int) -> Optional[int]:
+    """The smallest limit on the session's context that `used` tokens still fit
+    in: the auto-compact window this host's settings name — the one /autocompact
+    saved for `model`, over the one for every model — or the model's own window,
+    from the catalogs Claude Code caches. The setting caps nothing: a session
+    with auto-compact off, or older than the setting, runs past it."""
+    settings = _read_json(CLAUDE_HOME / "settings.json")
+    saved = (settings.get("modelSettings") or {}).get(model) or {}
+    window = saved.get("autoCompactWindow") or settings.get("autoCompactWindow")
+    limits = [window if isinstance(window, int) else _AUTO_COMPACT_WINDOW]
+    for f in (CLAUDE_HOME / "cache" / "model-catalog").glob("*-cc.json"):
+        config = (_read_json(f).get("catalog") or {}).get("config") or {}
+        limits += [(m.get("runtime") or {}).get("max_input_tokens")
+                   for m in config.get("models") or () if m.get("id") == model]
+    return min((n for n in limits if isinstance(n, int) and n >= used), default=None)
 
 
 def _cwd_to_project_slug(cwd: str) -> str:

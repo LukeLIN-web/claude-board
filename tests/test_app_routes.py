@@ -152,12 +152,12 @@ class HistoryTimelineVisibilityTests(unittest.TestCase):
 
 class HistoryTimelineContextTests(unittest.TestCase):
     """The archive timeline says how full the session's context was at its last
-    reply, out of the window this host's Claude settings compact against."""
+    reply, out of the smallest limit it had not outgrown."""
 
     def setUp(self):
         _allow_only(self, "/shared/ws/proj")
-        reply = assistant_row("ok", "2026-09-08T20:41:00Z")
-        reply["message"]["usage"] = {"input_tokens": 2, "cache_read_input_tokens": 150_000}
+        reply = assistant_row("ok", "2026-09-08T20:41:00Z", model="claude-opus-5")
+        reply["message"]["usage"] = {"input_tokens": 2, "cache_read_input_tokens": 350_000}
         write_jsonl([user_row("go", "2026-09-08T20:40:00Z", cwd="/shared/ws/proj"), reply],
                     appmod.sessions.PROJECTS_DIR / "-shared-ws-proj" / "sid1.jsonl")
         self.home = scratch_dir()
@@ -165,14 +165,52 @@ class HistoryTimelineContextTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_out_of_the_configured_window(self):
-        (self.home / "settings.json").write_text(json.dumps({"autoCompactWindow": 300_000}))
-        self.assertEqual(appmod.api_history_timeline("sid1")["context"],
-                         {"used": 150_002, "window": 300_000})
+    def _settings(self, **settings):
+        (self.home / "settings.json").write_text(json.dumps(settings))
 
-    def test_without_a_configured_window(self):
-        self.assertEqual(appmod.api_history_timeline("sid1")["context"],
-                         {"used": 150_002, "window": None})
+    def _catalog(self, **windows):
+        d = self.home / "cache" / "model-catalog"
+        d.mkdir(parents=True)
+        (d / "org-cc.json").write_text(json.dumps({"catalog": {"config": {"models": [
+            {"id": m.replace("_", "-"), "runtime": {"max_input_tokens": n}}
+            for m, n in windows.items()]}}}))
+
+    def _window(self):
+        context = appmod.api_history_timeline("sid1")["context"]
+        self.assertEqual(context["used"], 350_002)
+        return context["window"]
+
+    def test_out_of_the_configured_window(self):
+        self._settings(autoCompactWindow=400_000)
+        self._catalog(claude_opus_5=1_000_000)
+        self.assertEqual(self._window(), 400_000)
+
+    def test_the_window_saved_for_the_model_wins(self):
+        self._settings(autoCompactWindow=400_000, modelSettings={
+            "claude-opus-5": {"autoCompactWindow": 500_000},
+            "claude-haiku-5-5": {"autoCompactWindow": 600_000}})
+        self.assertEqual(self._window(), 500_000)
+
+    def test_an_auto_window(self):
+        self._catalog(claude_opus_5=1_000_000)
+        self.assertEqual(self._window(), 400_000)
+        self._settings(autoCompactWindow=300_000, modelSettings={
+            "claude-opus-5": {"autoCompactWindow": "auto"}})
+        self.assertEqual(self._window(), 400_000)
+
+    def test_a_session_past_the_configured_window_is_out_of_the_models_own(self):
+        self._settings(autoCompactWindow=300_000)
+        self._catalog(claude_haiku_4_5=400_000, claude_opus_5=1_000_000)
+        self.assertEqual(self._window(), 1_000_000)
+
+    def test_a_configured_window_wider_than_the_model(self):
+        self._settings(autoCompactWindow=1_000_000)
+        self._catalog(claude_opus_5=360_000)
+        self.assertEqual(self._window(), 360_000)
+
+    def test_without_a_window_it_fits_in(self):
+        self._settings(autoCompactWindow=300_000)
+        self.assertIsNone(self._window())
 
 
 def _allow_only(test, include):

@@ -415,7 +415,8 @@ def _claude_panels(tp: str) -> dict:
         "goal": transcripts.session_goal(tp),
         "loop": transcripts.session_loop(tp),
         # How full the session's context is, as of its latest reply.
-        "context": {"used": used, "window": sessions.claude_context_window()} if used else None,
+        "context": {"used": used, "window": sessions.claude_context_window(
+            transcripts.current_model(tp), used)} if used else None,
     }
 
 
