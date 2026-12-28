@@ -10,7 +10,7 @@ of a box that runs MPS) and at most ``IDLE_MB`` used (graphics-only processes us
 being listed). Everyone on these boxes
 runs as one Linux account, so whose process it is cannot be told and does not
 matter. On a card claimed for this process's job (it inherited the pipe the
-claim holder reads from gpu_wait), that claim's ballast (``BALLAST_NAME``, from gpu_wait
+claim holder reads from gpu_wait), that claim's ballast (``gpu_hold.is_ballast``, from gpu_wait
 --hold) is not somebody else: a job checks the cards it was handed with the same
 call, before it starts anything on them. A failed CUDA or nvidia-smi probe exits 2
 with nothing on stdout: take no card (a failed ECC query screens nothing, as in gpu_wait).
@@ -76,7 +76,7 @@ import sys
 import time
 
 import gpu_wait
-from gpu_hold import BALLAST_NAME, IDLE_MB, nobodys
+from gpu_hold import IDLE_MB, is_ballast, nobodys
 from gpu_wait import held, key, open_files
 
 REG_DIR = "/tmp/gpu_launches"   # box-local like gpu_wait.LOCK_DIR: flock on NFS is a lie
@@ -140,7 +140,7 @@ def card_report(exclude: frozenset[int] = frozenset()) -> dict[int, str]:
     for card, uuid in sorted(uuid_of.items()):
         claims = [path for path in gpu_wait.card_locks(card) if held(path)]
         ours = bool(claims) and all(own_claim(path, mine) for path in claims)
-        on_card = [(pid, mb, ours and name == BALLAST_NAME or nobodys(name), name) for u, pid, mb, name in apps if u == uuid]
+        on_card = [(pid, mb, ours and is_ballast(name) or nobodys(name), name) for u, pid, mb, name in apps if u == uuid]
         others = [f"{pid} ({name})" for pid, _, nobody, name in on_card if not nobody]
         rest_mb = used.get(uuid, 0) - sum(mb for _, mb, nobody, _ in on_card if nobody)
         if card in exclude:

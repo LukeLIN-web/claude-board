@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import gpu_busy
+import gpu_hold
 import gpu_wait
 from tests.helpers import said
 
@@ -96,7 +97,7 @@ def test_excluded_ecc_and_unlisted_cards_are_out(box):
 
 def test_a_card_claimed_by_another_gpu_wait_is_out(box, other_holder):
     other_holder(gpu_wait.claim_lock(2))
-    box["apps"] = [("GPU-c", 99, 40000, gpu_busy.BALLAST_NAME)]   # its ballast is somebody else's too
+    box["apps"] = [("GPU-c", 99, 40000, gpu_hold.BALLAST_NAME)]   # its ballast is somebody else's too
     box["used"]["GPU-c"] = 40000
     assert gpu_busy.card_report()[2] == "claimed by another gpu_wait"
     box["apps"], box["used"]["GPU-c"] = [], 0
@@ -110,17 +111,19 @@ def test_a_job_sees_its_own_claimed_card_with_its_ballast_as_free(box):
     gpu_wait.try_claim(3, ["this job"], life)
     os.close(life)
     try:
-        box["apps"] = [("GPU-d", 99, 44000, gpu_busy.BALLAST_NAME)]
+        box["apps"] = [("GPU-d", 99, 44000, gpu_hold.BALLAST_NAME)]
         box["used"]["GPU-d"] = 44500
+        assert claimable() == [0, 1, 2, 3]
+        box["apps"] = [("GPU-d", 99, 44000, "older-name:gpu_hold")]   # started before the name changed
         assert claimable() == [0, 1, 2, 3]
         box["used"]["GPU-d"] = 44000 + gpu_busy.IDLE_MB + 1   # somebody graphics-only beside the ballast
         assert gpu_busy.card_report()[3].endswith("MiB used")
         box["used"]["GPU-d"] = 44500
         box["apps"].append(("GPU-d", 5150, 400, "python"))
         assert "5150" in gpu_busy.card_report()[3]
-        box["apps"] = [("GPU-c", 98, 44000, gpu_busy.BALLAST_NAME)]   # a ballast on a card it did not claim
+        box["apps"] = [("GPU-c", 98, 44000, gpu_hold.BALLAST_NAME)]   # a ballast on a card it did not claim
         box["used"]["GPU-c"] = 44000
-        assert gpu_busy.BALLAST_NAME in gpu_busy.card_report()[2]
+        assert gpu_hold.BALLAST_NAME in gpu_busy.card_report()[2]
     finally:
         os.close(heir)
 
@@ -136,7 +139,7 @@ def test_a_job_owns_the_claims_whose_holders_read_its_pipe(box):
     for end in (life, other_life, other_heir):
         os.close(end)
     try:
-        box["apps"] = [("GPU-d", 99, 44000, gpu_busy.BALLAST_NAME), ("GPU-c", 98, 44000, gpu_busy.BALLAST_NAME)]
+        box["apps"] = [("GPU-d", 99, 44000, gpu_hold.BALLAST_NAME), ("GPU-c", 98, 44000, gpu_hold.BALLAST_NAME)]
         box["used"]["GPU-d"] = box["used"]["GPU-c"] = 44500
         report = gpu_busy.card_report()
         assert report[3] == "" and report[2] == "claimed by another gpu_wait"

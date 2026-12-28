@@ -59,7 +59,7 @@ import time
 from gpu_wait import claim_lock, flocks
 
 HOLD_DIR = "/tmp/gpu_hold"   # box-local like LOCK_DIR: flock on NFS is a lie
-BALLAST_NAME = "claude-board:gpu_hold"   # what nvidia-smi lists; the name every copy of gpu_busy knows a ballast by
+BALLAST_NAME = "claude-board:gpu_hold"   # what nvidia-smi lists; is_ballast knows it by its end
 TICK_S = 0.5
 RECHECK_S = 10.0             # after the card was in someone else's use, or the ballast died
 IDLE_MB = 1024               # graphics-only processes use memory without showing in compute-apps
@@ -95,6 +95,11 @@ def smi(smi_id: str, what: str, field: str) -> list[str]:
     out = subprocess.check_output(["nvidia-smi", "-i", smi_id, f"--query-{what}={field}",
                                    "--format=csv,noheader,nounits"], text=True, timeout=30)
     return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def is_ballast(process_name: str) -> bool:
+    """By the end of the name: a claim older than a change of its first half still lists its ballast under the old one."""
+    return process_name.endswith(":gpu_hold")
 
 
 def nobodys(process_name: str) -> bool:
