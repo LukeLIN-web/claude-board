@@ -644,6 +644,20 @@ def held(w: Window) -> tuple[str, str, str]:
     return asked, keys, "" if asked else _crumb(lines)
 
 
+def _put_to_person(w: Window) -> str:
+    """The question the flow `w` runs waits on its person for, whole, and how to answer
+    it; "" for none. It is the daemon's alone, never on disk (see hmzwire). A line typed
+    at the prompt answers one asked in words; a form opens on enter, so that one is
+    answered at the terminal."""
+    waiting = hmzwire.pending(_machine(w.pid), w.cwd) if w.status == "busy" else None
+    if not waiting:
+        return ""
+    q = waiting[0]
+    more = f"（还有 {len(waiting) - 1} 个）" if len(waiting) > 1 else ""
+    how = "把回答发给这张卡就行" if q.get("mode") == "listen" else "去终端填表回答"
+    return f"{q.get('role') or 'flow'} 在问：{q.get('text', '')}{more}\n{how}"
+
+
 def live_timeline(w: Window, limit: int) -> dict:
     """A live hmz card's timeline: its `events` (see hmz_timeline), with what was
     typed into it too — hmz takes a line it then refuses, and that line is in
@@ -653,7 +667,9 @@ def live_timeline(w: Window, limit: int) -> dict:
     events = hmz_timeline(w.transcript_path, limit=limit, typed=lines, since_ms=cleared)
     asked, keys, crumb = held(w)
     note = None
-    if asked:
+    if put := _put_to_person(w):
+        note = put
+    elif asked:
         note = QUESTION_NOTE.format(asked, keys)
     elif crumb:
         note = MENU_NOTE.format(crumb)
@@ -686,15 +702,8 @@ def hmz_window_dicts() -> list[dict]:
             epic, events = None, []
         tri = patrol.classify_idle(w.status, d.get("idle_seconds", 0), current_task)
         asked, keys, crumb = held(w)
-        # A flow waiting on its person: the question is the daemon's alone, never
-        # on disk (see hmzwire). A line typed at the prompt answers one asked in
-        # words; a form opens on enter, so that one is answered at the terminal.
-        waiting = hmzwire.pending(_machine(w.pid), w.cwd) if w.status == "busy" else None
-        if waiting:
-            q = waiting[0]
-            more = f"（还有 {len(waiting) - 1} 个）" if len(waiting) > 1 else ""
-            where = "" if q.get("mode") == "listen" else "，去终端填表回答"
-            tri = patrol._triage("asking", f"{q.get('role') or 'flow'} 在问：{q.get('text', '')[:200]}{more}{where}")
+        if put := _put_to_person(w):
+            tri = patrol._triage("asking", put)
         # Not waiting_perm: that card's Quick Approve would type "1" into it.
         elif asked:
             tri = patrol._triage("stalled", f"在问：{asked}，去终端回答（{keys}）")

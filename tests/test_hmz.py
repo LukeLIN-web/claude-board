@@ -1103,11 +1103,22 @@ class TestDaemonQuestions(unittest.TestCase):
     def test_a_running_flow_waiting_on_its_person_is_asking(self):
         d, _ = self._card([self.ASKED, {**self.ASKED, "text": "And C?"}])
         self.assertEqual(d["triage"], "asking")
-        self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?（还有 1 个）")
+        self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?（还有 1 个）\n把回答发给这张卡就行")
 
     def test_a_form_is_answered_at_the_terminal(self):
         d, _ = self._card([{**self.ASKED, "mode": "form"}])
-        self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?，去终端填表回答")
+        self.assertEqual(d["triage_reason"], "user 在问：Which one, A or B?\n去终端填表回答")
+
+    def test_a_long_question_is_whole_on_the_card_and_on_its_timeline(self):
+        # A flow lists its choices in the question: cut short, it can't be answered.
+        text = "Answer each by its number.\n\n1. " + "x" * 600 + " (a) keep, (b) drop"
+        pending = [{**self.ASKED, "text": text}]
+        d, _ = self._card(pending)
+        self.assertIn(text, d["triage_reason"])
+        with mock.patch.object(hmz.tmux, "pane_for_tty", return_value=None), \
+                mock.patch.object(hmzwire, "pending", return_value=pending):
+            note = hmz.live_timeline(_window(status="busy"), 60)["note"]
+        self.assertEqual(note, d["triage_reason"])
 
     def test_nothing_pending_or_no_daemon_leaves_it_working(self):
         for pending in ([], None):

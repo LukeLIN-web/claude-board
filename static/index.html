@@ -552,7 +552,7 @@
                 <!-- Latest turn error (codex): the turn died with no reply. -->
                 <div class="text-red-600 bg-red-50 rounded px-1.5 py-0.5" x-show="w.last_error"
                      :title="w.last_error" x-text="'⚠ ' + w.last_error"></div>
-                <div class="text-gray-500 italic" x-text="cardText(w, w.triage_reason)"></div>
+                <div class="text-gray-500 italic whitespace-pre-line" x-text="cardText(w, w.triage_reason)"></div>
                 <!-- What an hmz run has spent — its bill, the tokens its agents wrote,
                      how long it has run — against the budget it runs under, worded as
                      hmz's own status bar and budget menu word them. The tooltip has
@@ -916,7 +916,7 @@
     <!-- Why the list below is empty, when the backend knows (an hmz with no run yet). -->
     <div x-show="timelineStatus" role="status" class="mb-3 text-sm text-gray-500"
          x-text="timelineStatus"></div>
-    <div x-show="timelineData.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600"
+    <div x-show="timelineData.note" class="mb-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 whitespace-pre-line"
          x-text="timelineData.note || ''"></div>
     <div class="split-fill space-y-2 max-h-[32rem] overflow-y-auto" x-ref="eventsList"
          @scroll.debounce.100ms="markTimelineRead()">
