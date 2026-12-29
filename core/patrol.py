@@ -22,9 +22,14 @@ DELIVERY_GRACE = 60
 # clock, the same way it ticks the card's "3m ago" (cardText in index.html).
 IDLE = "{idle}"
 
-# waiting_for of a card stuck in Claude's first-run setup (actions.gate_up).
+# waiting_for of a card stuck on a screen that only a person at its terminal can
+# finish (actions.gate_up), and the reason the card gives.
 FIRST_RUN_SETUP = "first-run setup"
-SETUP_REASON = "停在 Claude 的首次启动向导（这台机器没登录 Claude 就会这样），去终端选主题并登录"
+ACCOUNT_CHANGED = "account changed"
+BY_HAND = {
+    FIRST_RUN_SETUP: "停在 Claude 的首次启动向导（这台机器没登录 Claude 就会这样），去终端选主题并登录",
+    ACCOUNT_CHANGED: "这台机器的 Claude 登录换了账号，去终端选这个会话用哪个（Esc 和光标停着的第一项都会退出会话）",
+}
 
 TRIAGE_PRIORITY = {
     "waiting_perm": 0,
@@ -77,8 +82,8 @@ def classify(window_dict: dict) -> dict:
 
     if status == "waiting":
         # Not waiting_perm: there is no Yes for that card's Quick Approve to press.
-        if window_dict.get("waiting_for") == FIRST_RUN_SETUP:
-            return _triage("stalled", SETUP_REASON)
+        if by_hand := BY_HAND.get(window_dict.get("waiting_for")):
+            return _triage("stalled", by_hand)
         return _triage("waiting_perm", window_dict.get("waiting_for") or "等待授权")
 
     # Ahead of the busy shortcut: a session holding a finished task's undelivered

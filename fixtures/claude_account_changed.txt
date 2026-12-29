@@ -1,0 +1,20 @@
+● Done.
+
+✻ Cooked for 19s · done 10:30 AM
+
+∷ Running scheduled task (Dec 28 10:51am)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  This session belongs to another account
+
+  Started as    old@example.com
+  Logged in as  new@example.com (Example Team)
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to new@example.com (Example Team) and continue
+    Continue, and don't ask again for old@example.com → new@example.com (Example Team)
+
+
+  enter to confirm · esc to exit
+───────────────────────────────────────────────────────────────────────────────────── my-session ─

@@ -614,6 +614,21 @@ class SendPromptBlockerTests(unittest.TestCase):
         self.assertIn("still open", r["error"])
         st.assert_not_called()  # never type into a pane still covered by a dialog
 
+    def test_a_gate_refuses_the_send_and_gets_no_key(self):
+        # Esc, which clears every other overlay, ends the session on a gate.
+        for gate, screen in (*((g, opened) for g, opened, _, _ in _GATES), *_BY_HAND):
+            with self.subTest(gate), _pane(screen) as p:
+                r = actions.send_prompt(p.card, "hello")
+                self.assertFalse(r["ok"])
+                self.assertIn(patrol.BY_HAND.get(gate, gate), r["error"])
+                self.assertEqual(p.sent, [])
+                p.send_text.assert_not_called()
+
+    def test_a_gate_raised_during_the_send_is_not_to_be_escaped(self):
+        r, _ = _fail_send(_ACCOUNT_CHANGED)
+        self.assertFalse(r["ok"])
+        self.assertIn(patrol.BY_HAND[patrol.ACCOUNT_CHANGED], r["error"])
+
     def test_reactive_diagnosis_names_blocker_when_send_fails(self):
         # Composer looks clear, so the send is attempted, but it doesn't land and
         # a dialog is on screen by the time we re-capture — name it, don't report
@@ -1984,6 +1999,14 @@ _GATES = (("trust prompt", _TRUST_PROMPT, _TRUST_PROMPT_ON_YES, "Yes, I trust th
 # options carry no numbers, the login step's do.
 _SETUP_STEPS = tuple(fixture_text(f"claude_setup_{step}.txt") for step in ("theme", "login"))
 
+# What Claude (2.1.354) raises over a running session once the host's login is
+# another account's.
+_ACCOUNT_CHANGED = fixture_text("claude_account_changed.txt")
+
+# Every screen only a person at the terminal can finish, with the name it has.
+_BY_HAND = (*((patrol.FIRST_RUN_SETUP, step) for step in _SETUP_STEPS),
+            (patrol.ACCOUNT_CHANGED, _ACCOUNT_CHANGED))
+
 
 class StartupGateTests(unittest.TestCase):
     """Claude's startup gates: recognizing them, and answering them by cursor.
@@ -2007,6 +2030,12 @@ class StartupGateTests(unittest.TestCase):
             self.assertEqual(actions.banner_model(step), "")
             # Quoted in a session's output.
             self.assertEqual(actions.gate_up("\u25cf Bash(claude)\n" + step + _LIVE_TEXT), "")
+
+    def test_recognizes_a_changed_account(self):
+        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED), patrol.ACCOUNT_CHANGED)
+        # Quoted in a session's output, above its composer or its own picker.
+        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED + _LIVE_TEXT), "")
+        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED + _PICKER_TEXT), "")
 
     def test_other_screens_are_not_gates(self):
         self.assertEqual(actions.gate_up(_PICKER_TEXT), "")
@@ -2097,11 +2126,12 @@ class RespondPermissionRoutingTests(unittest.TestCase):
                 self.assertEqual(r["choice"], "approve")
                 self.assertEqual(sent, [("Down",), ("Enter",)])
 
-    def test_first_run_setup_has_nothing_to_approve(self):
-        for step in _SETUP_STEPS:
-            r, sent = self._respond(step)
-            self.assertFalse(r["ok"])
-            self.assertEqual(sent, [])
+    def test_a_gate_to_finish_by_hand_has_nothing_to_approve(self):
+        for gate, screen in _BY_HAND:
+            with self.subTest(gate):
+                r, sent = self._respond(screen)
+                self.assertFalse(r["ok"])
+                self.assertEqual(sent, [])
 
     def test_deny_is_escape_on_a_gate(self):
         for gate, opened, _, _ in _GATES:
@@ -2119,9 +2149,10 @@ class PaneDialogTests(unittest.TestCase):
             with self.subTest(gate):
                 self.assertEqual(_pane_dialog(opened), {"menu": True, "gate": gate})
 
-    def test_first_run_setup_blocks_at_every_step(self):
-        for step in _SETUP_STEPS:
-            self.assertEqual(_pane_dialog(step), {"menu": True, "gate": patrol.FIRST_RUN_SETUP})
+    def test_a_gate_to_finish_by_hand_blocks(self):
+        for gate, screen in _BY_HAND:
+            with self.subTest(gate):
+                self.assertEqual(_pane_dialog(screen), {"menu": True, "gate": gate})
 
     def test_other_picker_is_a_menu_but_not_a_gate(self):
         self.assertEqual(_pane_dialog(_PICKER_TEXT), {"menu": True, "gate": ""})

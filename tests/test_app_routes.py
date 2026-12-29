@@ -834,11 +834,13 @@ class StaleDialogOpenTests(unittest.TestCase):
                 self.assertEqual(w["waiting_for"], gate)
                 self.assertEqual(w["triage_reason"], gate)
 
-    def test_first_run_setup_offers_no_approve(self):
+    def test_a_gate_to_finish_by_hand_offers_no_approve(self):
         # waiting_perm is the triage that draws the approve button.
-        w = self._run({"menu": True, "gate": appmod.patrol.FIRST_RUN_SETUP})
-        self.assertEqual(w["triage"], "stalled")
-        self.assertEqual(w["triage_reason"], appmod.patrol.SETUP_REASON)
+        for gate, reason in appmod.patrol.BY_HAND.items():
+            with self.subTest(gate):
+                w = self._run({"menu": True, "gate": gate})
+                self.assertEqual(w["triage"], "stalled")
+                self.assertEqual(w["triage_reason"], reason)
 
 
 class CodexCardModelTests(unittest.TestCase):

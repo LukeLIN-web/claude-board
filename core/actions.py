@@ -281,6 +281,12 @@ _GATES = {
 # no Yes, only steps for a person to finish in a terminal.
 _SETUP_RE = re.compile(r"\n*Welcome to Claude Code v\d")
 
+# Raised over a running session at its next model call once the host is logged in
+# to another Claude account than the session started under (2.1.354). Not in
+# _GATES either: its rows say whose account goes on paying. The cursor opens on
+# "Exit Claude Code", and the footer reads "esc to exit".
+_ACCOUNT_RE = re.compile(r"^\s*This session belongs to another account\s*$", re.M)
+
 # The option the cursor sits on, e.g. "❯ No, exit" (nbsp-padded on some builds).
 _GATE_CURSOR_RE = re.compile(r"^[\s ]*[❯>][\s ]+(\S.*?)\s*$")
 
@@ -356,11 +362,13 @@ def _last_rows(text: str) -> list[str]:
 
 
 def gate_up(text: str) -> str:
-    """Which startup gate a captured pane shows: a _GATES name or
-    patrol.FIRST_RUN_SETUP; "" for none."""
+    """Which gate a captured pane shows: a _GATES name or a patrol.BY_HAND one;
+    "" for none."""
     if _SETUP_RE.match(text):
         return patrol.FIRST_RUN_SETUP
     rows = "\n".join(_last_rows(text))
+    if "esc to exit" in rows and _ACCOUNT_RE.search(_menu_region(text)):
+        return patrol.ACCOUNT_CHANGED
     if _GATE_NO in rows:
         for gate, yes in _GATES.items():
             if yes in rows:
@@ -499,8 +507,8 @@ def respond_permission(w, choice: str) -> dict:
     if choice in ("approve", "approve_always"):
         cap = tmux.capture_pane(pane)
         gate = gate_up(cap["text"]) if cap.get("ok") else ""
-        if gate == patrol.FIRST_RUN_SETUP:
-            return {"ok": False, "error": patrol.SETUP_REASON}
+        if gate in patrol.BY_HAND:
+            return {"ok": False, "error": patrol.BY_HAND[gate]}
         if gate:
             r = answer_gate(pane, gate)
             r["choice"] = choice
@@ -1064,17 +1072,25 @@ def _unlanded_error(text: str, marker: str) -> str:
             f"overlay ate them (screen tail: {tail!r})")
 
 
-def _clear_blocker(pane: str) -> Optional[dict]:
-    """Esc away a cancellable overlay covering `pane`'s composer.
+def _gate_refusal(text: str) -> Optional[dict]:
+    """What a send comes to when the captured pane `text` shows a gate, None when it
+    shows none. The Esc that clears any other overlay ends the session on a gate."""
+    gate = gate_up(text)
+    if not gate:
+        return None
+    return {"ok": False, "error": "send blocked: " + patrol.BY_HAND.get(
+        gate, f"Claude's {gate} is open on this pane — answer it on the card, then resend.")}
+
+
+def _clear_blocker(pane: str, text: str) -> Optional[dict]:
+    """Esc away a cancellable overlay covering the composer of `pane`, which
+    shows `text`.
 
     Returns the diagnosed blocker with an added `cleared` flag, or None when the
     composer was already clear. Some blockers (the /model dialog) draw their own ❯
     cursor, so this must run before _wait_composer_ready, which would mistake it
     for a ready composer."""
-    cap = tmux.capture_pane(pane)
-    if not cap.get("ok"):
-        return None
-    b = _diagnose_blocker(cap["text"])
+    b = _diagnose_blocker(text)
     if b is None:
         return None
     for _ in range(_BLOCKER_ESC_TRIES):
@@ -1148,9 +1164,12 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
     _archive_open_aside(pane, w.session_id)
     _escape_until(pane, lambda t: not btwscreen.overlay_open(t),
                   _OVERLAY_DISMISS_TRIES, _OVERLAY_DISMISS_SETTLE)
+    screen = tmux.capture_pane(pane).get("text", "")
+    if refusal := _gate_refusal(screen):
+        return refusal
     # Remember what was closed, so the outcome can name it (and warn when that
     # meant denying a pending permission prompt).
-    blocker = _clear_blocker(pane)
+    blocker = _clear_blocker(pane, screen)
     if blocker and not blocker["cleared"]:
         return {"ok": False,
                 "error": f"send blocked: {blocker['label']} is still open on "
@@ -1194,6 +1213,8 @@ def _send_prompt_inner(w, pane: str, text: str) -> dict:
             return res  # not to be resent, which every message below asks for
         cap = tmux.capture_pane(pane)
         if cap.get("ok"):
+            if refusal := _gate_refusal(cap["text"]):
+                return refusal
             b = _diagnose_blocker(cap["text"])
             if b:
                 return {"ok": False,
