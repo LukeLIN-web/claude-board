@@ -284,8 +284,10 @@ _SETUP_RE = re.compile(r"\n*Welcome to Claude Code v\d")
 # Raised over a running session at its next model call once the host is logged in
 # to another Claude account than the session started under (2.1.354). Not in
 # _GATES either: its rows say whose account goes on paying. The cursor opens on
-# "Exit Claude Code", and the footer reads "esc to exit".
-_ACCOUNT_RE = re.compile(r"^\s*This session belongs to another account\s*$", re.M)
+# "Exit Claude Code", and Esc exits too. Going on under the new account asks once
+# more, where Esc leads back to the first question.
+_ACCOUNT_RE = re.compile(r"^\s*(?:This session belongs to another account\s*$"
+                         r"|Continue this session as \S+@)", re.M)
 
 # The option the cursor sits on, e.g. "❯ No, exit" (nbsp-padded on some builds).
 _GATE_CURSOR_RE = re.compile(r"^[\s ]*[❯>][\s ]+(\S.*?)\s*$")
@@ -367,7 +369,7 @@ def gate_up(text: str) -> str:
     if _SETUP_RE.match(text):
         return patrol.FIRST_RUN_SETUP
     rows = "\n".join(_last_rows(text))
-    if "esc to exit" in rows and _ACCOUNT_RE.search(_menu_region(text)):
+    if "enter to confirm · esc to" in rows and _ACCOUNT_RE.search(_menu_region(text)):
         return patrol.ACCOUNT_CHANGED
     if _GATE_NO in rows:
         for gate, yes in _GATES.items():

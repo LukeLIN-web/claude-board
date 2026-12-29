@@ -2002,10 +2002,22 @@ _SETUP_STEPS = tuple(fixture_text(f"claude_setup_{step}.txt") for step in ("them
 # What Claude (2.1.354) raises over a running session once the host's login is
 # another account's.
 _ACCOUNT_CHANGED = fixture_text("claude_account_changed.txt")
+# What its "Continue" rows ask next.
+_ACCOUNT_CONFIRM = (
+    "\u2500" * 40 + "\n"
+    "  Continue this session as new@example.com (Example Team)?\n\n"
+    "  Continuing this conversation in a new account shares its history, including\n"
+    "  the files that Claude read, with that account.\n\n"
+    "    Continue\n"
+    "  \u276f Go Back\n\n"
+    "  enter to confirm \u00b7 esc to cancel\n"
+    + "\u2500" * 40 + "\n"
+)
 
 # Every screen only a person at the terminal can finish, with the name it has.
 _BY_HAND = (*((patrol.FIRST_RUN_SETUP, step) for step in _SETUP_STEPS),
-            (patrol.ACCOUNT_CHANGED, _ACCOUNT_CHANGED))
+            (patrol.ACCOUNT_CHANGED, _ACCOUNT_CHANGED),
+            (patrol.ACCOUNT_CHANGED, _ACCOUNT_CONFIRM))
 
 
 class StartupGateTests(unittest.TestCase):
@@ -2032,10 +2044,11 @@ class StartupGateTests(unittest.TestCase):
             self.assertEqual(actions.gate_up("\u25cf Bash(claude)\n" + step + _LIVE_TEXT), "")
 
     def test_recognizes_a_changed_account(self):
-        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED), patrol.ACCOUNT_CHANGED)
-        # Quoted in a session's output, above its composer or its own picker.
-        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED + _LIVE_TEXT), "")
-        self.assertEqual(actions.gate_up(_ACCOUNT_CHANGED + _PICKER_TEXT), "")
+        for screen in (_ACCOUNT_CHANGED, _ACCOUNT_CONFIRM):
+            self.assertEqual(actions.gate_up(screen), patrol.ACCOUNT_CHANGED)
+            # Quoted in a session's output, above its composer or its own picker.
+            self.assertEqual(actions.gate_up(screen + _LIVE_TEXT), "")
+            self.assertEqual(actions.gate_up(screen + _PICKER_TEXT), "")
 
     def test_other_screens_are_not_gates(self):
         self.assertEqual(actions.gate_up(_PICKER_TEXT), "")
